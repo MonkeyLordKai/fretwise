@@ -57,6 +57,14 @@ nav button.on{background:var(--blue);color:#fff;font-weight:600}
 #settings{position:absolute;right:14px;bottom:62px;z-index:4;background:#fff;color:var(--ink);border-radius:12px;padding:8px;width:250px;box-shadow:0 10px 30px #0004;display:flex;flex-direction:column}
 #settings button{text-align:left;padding:10px 12px;border-radius:8px;font-size:13px}
 #settings button:hover{background:#f4f5f7}
+#success{position:absolute;left:50%;top:22px;transform:translateX(-50%);z-index:4;background:#fff;color:var(--ink);border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:14px;box-shadow:0 12px 30px #0005;animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
+#success .tick{width:38px;height:38px;border-radius:50%;background:var(--green);display:grid;place-items:center;flex:none}
+#success .tick svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+#success strong{display:block;font-size:16px}
+#success span{font-size:12px;color:var(--muted)}
+#success button{background:var(--blue);color:#fff;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:600;white-space:nowrap}
+@keyframes pop{from{transform:translateX(-50%) scale(.85);opacity:0}to{transform:translateX(-50%) scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){#success{animation:none}}
 #stage.max{position:fixed;inset:0;z-index:100;border-radius:0}
 #stage:fullscreen{border-radius:0}
 
@@ -173,6 +181,7 @@ kbd{font:inherit;font-size:11px;background:#f4f5f7;border:1px solid var(--line);
     <video id="video" autoplay playsinline muted></video>
     <svg id="overlay"></svg>
     <div class="badges"><span class="live" id="liveBadge" hidden>LIVE</span><span id="handBadge" hidden><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Hand tracking active</span></div>
+    <div id="success" hidden role="status"><div class="tick"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div><strong id="successTitle">You got it!</strong><span id="successText"></span></div><button id="nextBtn">Next chord →</button></div>
     <div class="caption"><strong>Your camera, your personal coach.</strong><div id="msg">Keep the entire guitar neck in view for the best tracking.</div></div>
     <div id="settings" hidden>
       <button id="autoNeck" hidden aria-pressed="true">Find neck automatically: on</button>
@@ -198,7 +207,7 @@ kbd{font:inherit;font-size:11px;background:#f4f5f7;border:1px solid var(--line);
     </div>
     <div id="hint" aria-live="polite"><strong id="hintTitle">Turn on your camera</strong><p id="hintText"></p></div>
     <div class="hold">
-      <div class="ring"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" stroke="#e4eefb"/><circle id="ringArc" cx="20" cy="20" r="17" stroke="#3f7fc6" stroke-linecap="round" stroke-dasharray="106.8" stroke-dashoffset="106.8"/></svg><span id="ringText">2s</span></div>
+      <div class="ring"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" stroke="#e4eefb"/><circle id="ringArc" cx="20" cy="20" r="17" stroke="#3f7fc6" stroke-linecap="round" stroke-dasharray="106.8" stroke-dashoffset="106.8"/></svg><span id="ringText">3s</span></div>
       <div><strong>Hold to complete</strong><span id="holdSub"></span></div>
     </div>
   </section>
@@ -246,7 +255,7 @@ kbd{font:inherit;font-size:11px;background:#f4f5f7;border:1px solid var(--line);
   <ul>
     <li>Sit so the whole guitar neck, including the headstock, is in view.</li>
     <li>Play the chord shown on the right. Circles turn <b style="color:#2e9e5b">green</b> when a finger is right and <b style="color:#d9534f">red</b> when it needs a small move.</li>
-    <li>Hold the chord for 2 seconds to move on to the next one.</li>
+    <li>Hold the chord for 3 seconds. The circles stop, you get a ✓, and then the next chord comes up.</li>
     <li><kbd>C</kbd> camera on/off · <kbd>F</kbd> fullscreen · <kbd>M</kbd> mark the neck by hand</li>
   </ul>
 </dialog>
@@ -674,33 +683,45 @@ function tryHandsRaw(kind, rot, res) {
   const side = Math.min(Math.max(VW, VH), kind === 'wide' ? Math.max(VH, len * 3) : Math.max(VH * .45, len * 1.6));
   return handsIn((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2 + side * .1, side, rot, res);
 }
+// Greppande handen = den hand vars fingertoppar ligger på halsen nära ackordets band.
+// Handen som slår på strängarna (över kroppen) räknas inte, och sökningen fortsätter tills greppande handen hittas.
+function fretScore(lm) {
+  const frets = CHORDS[current].f.map(x => x[1]), lo = Math.min(...frets), hi = Math.max(...frets);
+  let n = 0, dist = 0;
+  for (const i of TIP) {
+    const w = where(lm[i]);
+    if (w.sf > -3 && w.sf < 8 && w.ff > -1.5 && w.ff < 9) { n++; dist += Math.max(0, lo - 1 - w.ff, w.ff - hi - 1); }
+  }
+  return n >= 2 ? n * 10 - dist : -1;                 // minst två fingertoppar på halsen
+}
+function fretHand(lms) {
+  let best = null, top = -1;
+  lms.forEach(lm => { const sc = fretScore(lm); if (sc > top) { top = sc; best = lm; } });
+  return best;
+}
 function detectHands() {
   if (!hands || !neck || video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
   const VW = video.videoWidth, VH = video.videoHeight;
-  let lms = [];
-  if (handBox && performance.now() - lastHandAt < 1000) lms = tryHands('hand', lastRot, lastRes);
-  if (!lms.length) {
-    const [kind, rot, res] = TRIES[tryIdx];
-    lms = tryHands(kind, rot, res);
-    if (lms.length) { lastRot = rot; lastRes = res; } else tryIdx = (tryIdx + 1) % TRIES.length;
-  }
-  // om handen tappas en kort stund behålls förra läget, så att panelen inte blinkar
-  if (!lms.length && performance.now() - lastHandAt < (chordLocked ? 1200 : 600)) return;
-  if (lms.length) {
-    lastHandAt = performance.now();
-    const all = lms.flat(), hx = all.map(q => q.x * VW), hy = all.map(q => q.y * VH);
-    handBox = {cx: (Math.min(...hx) + Math.max(...hx)) / 2, cy: (Math.min(...hy) + Math.max(...hy)) / 2,
-               size: Math.max(Math.max(...hx) - Math.min(...hx), Math.max(...hy) - Math.min(...hy))};
+  let lms = [], best = null;
+  // 1) följ greppande handen från förra bildrutan
+  if (handBox && performance.now() - lastHandAt < 1000) { lms = tryHands('hand', lastRot, lastRes); best = fretHand(lms); }
+  // 2) annars: upp till två nya förslag per bildruta
+  for (let k = 0; k < 2 && !best; k++) {
+    const [kind, rot, res] = TRIES[tryIdx], found = tryHands(kind, rot, res);
+    if (found.length) lms = found;
+    best = fretHand(found);
+    if (best) { lastRot = rot; lastRes = res; } else tryIdx = (tryIdx + 1) % TRIES.length;
   }
   handsSeen = lms.length;
   allTips = lms.flatMap(lm => TIP.map(i => lm[i]));
-  let best = null, count = 0;
-  lms.forEach(lm => {
-    const n = TIP.filter(i => onNeck(where(lm[i]))).length;
-    if (n > count) { count = n; best = lm; }
-  });
+  // om greppande handen tappas en kort stund behålls förra läget, så att panelen inte blinkar
+  if (!best && performance.now() - lastHandAt < (chordLocked ? 1200 : 600)) return;
   if (!best) { tips = null; return; }
+  lastHandAt = performance.now();
+  const hx = best.map(q => q.x * VW), hy = best.map(q => q.y * VH);       // zooma bara runt greppande handen
+  handBox = {cx: (Math.min(...hx) + Math.max(...hx)) / 2, cy: (Math.min(...hy) + Math.max(...hy)) / 2,
+             size: Math.max(Math.max(...hx) - Math.min(...hx), Math.max(...hy) - Math.min(...hy))};
   const pts = TIP.map(i => ({x: best[i].x, y: best[i].y}));
   tips = !tips ? pts : tips.map((t,k) => {
     const d = Math.hypot(pts[k].x - t.x, pts[k].y - t.y), a = Math.min(.85, Math.max(.25, d / .025));
@@ -766,7 +787,8 @@ function updatePanel() {
   const ok = result ? result.filter(r => r.state === 'ok').length : 0;
   const off = result && result.find(r => r.state !== 'ok');
   let title, text;
-  if (!video.srcObject) { title = 'Turn on your camera'; text = 'Allow camera access so fretwise can see your guitar.'; }
+  if (done) { title = 'You got it!'; text = `Nice ${label(CHORDS[current])}. Get ready for the next chord.`; }
+  else if (!video.srcObject) { title = 'Turn on your camera'; text = 'Allow camera access so fretwise can see your guitar.'; }
   else if (!neck && AI.session && AI.auto) { title = 'Finding your guitar'; text = 'Hold the guitar so the neck and the headstock are in view.'; }
   else if (!neck) { title = 'Mark the neck'; text = 'Open the settings on the camera and choose "Mark neck".'; }
   else if (!hands) { title = 'Loading hand tracking'; text = 'This takes a few seconds the first time.'; }
@@ -781,26 +803,36 @@ function updatePanel() {
   $('placeBar').style.width = `${result ? ok / total * 100 : 0}%`;
 }
 
-// håll ackordet rätt i 2 sekunder -> nästa ackord i progressionen
-const RING = 2 * Math.PI * 17;
+// Håll ackordet grönt i 3 sekunder -> klart: cirklarna fryser, användaren får beröm,
+// och efter en stund (eller med knappen) kommer nästa ackord. Under tiden slutar appen kontrollera.
+const HOLD = 3, RING = 2 * Math.PI * 17;
+let done = null, doneTimer = null;
 function setRing(left, label) {
-  $('ringArc').style.strokeDashoffset = RING * Math.min(1, Math.max(0, left / 2));
+  $('ringArc').style.strokeDashoffset = RING * Math.min(1, Math.max(0, left / HOLD));
   $('ringText').textContent = label;
 }
-function holdToComplete() {
-  const allOk = result && result.every(r => r.state === 'ok');
-  if (!allOk || advancing) { okSince = null; if (!advancing) setRing(2, '2s'); return; }
-  okSince ??= performance.now();
-  const left = 2 - (performance.now() - okSince) / 1000;
-  if (left > 0) { setRing(left, Math.ceil(left) + 's'); return; }
-  advancing = true; setRing(0, '✓');
-  setTimeout(() => {
-    advancing = false; okSince = null;
-    let next = step + 1;
-    if (next >= progression.length) { next = 0; round = round >= 3 ? 1 : round + 1; }
-    select(next);
-  }, 700);
+function nextChord() {
+  let next = step + 1;
+  if (next >= progression.length) { next = 0; round = round >= 3 ? 1 : round + 1; }
+  select(next);
 }
+function holdToComplete() {
+  if (done) return;
+  const allOk = result && result.every(r => r.state === 'ok');
+  if (!allOk) { okSince = null; setRing(HOLD, HOLD + 's'); return; }
+  okSince ??= performance.now();
+  const left = HOLD - (performance.now() - okSince) / 1000;
+  if (left > 0) { setRing(left, Math.ceil(left) + 's'); return; }
+  done = performance.now(); setRing(0, '✓');
+  const c = CHORDS[current], last = step === progression.length - 1;
+  $('successTitle').textContent = last && round >= 3 ? 'Progression complete!' : 'You got it!';
+  $('successText').textContent = `${c.n} ${c.t} · next up: ${label(CHORDS[progression[(step + 1) % progression.length]])}`;
+  $('nextBtn').textContent = last && round >= 3 ? 'Start over →' : 'Next chord →';
+  $('success').hidden = false;
+  lastPanel = '';
+  doneTimer = setTimeout(nextChord, 3500);
+}
+$('nextBtn').onclick = () => { clearTimeout(doneTimer); nextChord(); };
 
 const dot = (x,y,label,color,r=13) =>
   `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}" stroke="#fff" stroke-width="2"/>
@@ -817,11 +849,39 @@ function drawOverlay() {
       s += `<line x1="${f.x+a.x*f.w}" y1="${f.y+a.y*f.h}" x2="${f.x+b.x*f.w}" y2="${f.y+b.y*f.h}" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/>`;
     }
     const COLOR = {ok:'#2e9e5b', wrong:'#d9534f', near:'#d9534f', missing:'#3f7fc6'};
-    CHORDS[current].f.forEach(([str,fret,finger],i) => {
-      const p = position(str,fret), st = result ? result[i].state : 'missing';
-      s += dot(p.x, p.y, finger, COLOR[st]);
-      if (st === 'ok') s += `<circle cx="${p.x}" cy="${p.y}" r="18" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
+    // Cirklar som skulle överlappa (t.ex. Am: två fingrar på samma band, grannsträngar) ritas som små
+    // exakta prickar, med numret i en bricka strax ovanför halsen och en tunn linje ner till pricken.
+    const fs = CHORDS[current].f, P = fs.map(([str, fret]) => position(str, fret)), R = 13;
+    const crowded = P.map((p, i) => P.some((q, j) => j !== i && Math.hypot(p.x - q.x, p.y - q.y) < 2 * R + 2));
+    const unit = (a, b) => { const l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return {x: (b.x - a.x) / l, y: (b.y - a.y) / l}; };
+    const groups = {};                                   // trånga cirklar på samma band hör ihop
+    fs.forEach(([str, fret], i) => { if (crowded[i]) (groups[fret] ??= []).push(i); });
+    const badge = {};
+    Object.entries(groups).forEach(([fret, ids]) => {
+      ids.sort((a, b) => fs[a][2] - fs[b][2]);                       // brickorna i fingerordning, vänster till höger
+      const up = unit(position(5, +fret), position(0, +fret));      // mot tjockaste strängen = uppåt i bilden
+      let along = unit(position(0, +fret - .5), position(0, +fret + .5));
+      if (along.x < 0) along = {x: -along.x, y: -along.y};
+      const top = position(-0.8, +fret);                               // strax ovanför översta strängen
+      ids.forEach((i, k) => {
+        const spread = (k - (ids.length - 1) / 2) * (2 * R + 6);
+        badge[i] = {x: top.x + up.x * (R + 10) + along.x * spread, y: top.y + up.y * (R + 10) + along.y * spread};
+      });
     });
+    fs.forEach(([str, fret, finger], i) => {
+      const p = P[i], st = result ? result[i].state : 'missing', col = COLOR[st];
+      if (badge[i]) {
+        const b = badge[i];
+        s += `<line x1="${p.x}" y1="${p.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="2"/>`;
+        s += `<circle cx="${p.x}" cy="${p.y}" r="4.5" fill="${col}" stroke="#fff" stroke-width="1.5"/>`;
+        s += dot(b.x, b.y, finger, col, 11);
+        if (st === 'ok') s += `<circle cx="${b.x}" cy="${b.y}" r="15" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
+      } else {
+        s += dot(p.x, p.y, finger, col);
+        if (st === 'ok') s += `<circle cx="${p.x}" cy="${p.y}" r="18" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
+      }
+    });
+    if (done) { overlay.innerHTML = s; return; }
     if (!tips) allTips.forEach(t => s += `<circle cx="${f.x + t.x*f.w}" cy="${f.y + t.y*f.h}" r="4" fill="#9ca3af" stroke="#17211f" stroke-width="1.5"/>`);
     if (tips) tips.forEach(t => s += `<circle cx="${f.x + t.x*f.w}" cy="${f.y + t.y*f.h}" r="4" fill="#fff" stroke="#17211f" stroke-width="1.5"/>`);
     // pratbubbla vid första cirkeln som inte är klar, som i skissen
@@ -872,7 +932,7 @@ function render() {
   drawOverlay();
 }
 
-function select(i) { chordLocked = false; clearTimeout(timer); step = i; current = progression[i]; correct = 0; stable = {}; result = null; okSince = null; lastPanel = ''; render(); }
+function select(i) { chordLocked = false; done = null; clearTimeout(doneTimer); $('success').hidden = true; setRing(HOLD, HOLD + 's'); clearTimeout(timer); step = i; current = progression[i]; correct = 0; stable = {}; result = null; okSince = null; lastPanel = ''; render(); }
 $('prog').onclick = e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); };
 
 // ===== Kamera: startar direkt när sidan öppnas =====
@@ -907,7 +967,7 @@ $('camBtn').onclick = () => video.srcObject ? stopCamera() : startCamera();
 
 let tracking = false;
 async function track() {
-  if (video.srcObject) {
+  if (video.srcObject && !done) {           // när ackordet är klart fryser allt tills nästa ackord
     const found = await detectNeck(video);
     if (found === 'lost') { if (AI.auto && !clicks) { neck = null; tips = null; result = null; } }
     else if (found && !clicks) { if (!neck && AI.auto) setMsg(DEFAULT_MSG); neck = found; }
