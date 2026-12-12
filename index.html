@@ -313,14 +313,20 @@ async function detectNeck(videoElement) {
   if (!AI.busy && performance.now() - AI.lastRun > 250) {
     AI.busy = true; AI.lastRun = performance.now();
     runNeckAI(videoElement).then(q => {
-      if (q) { AI.lostSince = null; AI.smooth = smoothQuad(AI.smooth, q, videoElement); }
+      if (q) { AI.lostSince = null; AI.smooth = smoothQuad(AI.smooth, medianQuad(q), videoElement); }
       else AI.lostSince ??= performance.now();
     }).catch(e => console.warn(e)).finally(() => AI.busy = false);
   }
-  if (AI.lostSince && performance.now() - AI.lostSince > 1500) { AI.smooth = null; return 'lost'; }
+  if (AI.lostSince && performance.now() - AI.lostSince > 1500) { AI.smooth = null; AI.hist = []; AI.prior = null; return 'lost'; }
   return AI.smooth;
 }
 
+// mittvärdet av de senaste fem svaren: ett enstaka konstigt svar flyttar inte cirklarna
+function medianQuad(q) {
+  (AI.hist ??= []).push(q); if (AI.hist.length > 5) AI.hist.shift();
+  const med = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+  return q.map((_, i) => ({x: med(AI.hist.map(h => h[i].x)), y: med(AI.hist.map(h => h[i].y))}));
+}
 // små skakningar ignoreras, riktiga rörelser följs snabbt
 function smoothQuad(prev, q, v) {
   if (!prev) return q;
@@ -426,7 +432,10 @@ async function runNeckAI(v) {
     if (t > -len * .05 && !frets.some(o => Math.abs(o - t) < 4)) frets.push(t);
   }
   // med synlig sadel börjar strängarna vid band 0; annars passas även var sadeln ligger (kan vara utanför bild)
+  FIT_PRIOR = AI.prior ? {S: AI.prior.s * len, w: AI.prior.w} : null;
   const fit = fitScale(frets, nut ? 'nut' : nutOffscreen ? 'off' : 'end');
+  FIT_PRIOR = null;
+  if (fit) AI.prior = AI.prior ? {s: AI.prior.s * .7 + fit.S / len * .3, w: AI.prior.w * .7 + fit.w * .3} : {s: fit.S / len, w: fit.w};
   if (!fit && nutOffscreen) return null;
   const scale = fit ? fit.S : len / fretDist(19.5), t0 = fit ? fit.t0 : 0, w = fit ? fit.w : 0;
   AI.warp = AI.warp == null ? w : AI.warp * .7 + w * .3;
@@ -459,6 +468,7 @@ function fitEdges(top, bot, ow, bins) {
 // mode 'nut': sadeln syns, t0 = 0. 'end': sadeln syns inte men halsens kontur slutar i bild (t0 = 0, se regeln nedan).
 // 'off': sadeln är utanför bild, så även t0 passas.
 const warpD = (d, w) => d / (1 + w * d);
+let FIT_PRIOR = null;   // {S, w} från förra lyckade bildrutan
 function fitScale(ts, mode, t0win) {
   if (ts.length < (mode === 'off' ? 4 : 3)) return null;
   ts = [...ts].sort((a, b) => a - b).slice(0, mode === 'off' ? 14 : 20);
@@ -484,7 +494,9 @@ function fitScale(ts, mode, t0win) {
           }
           c += wt[j] * m;
         }
-        if (!best || c < best.c) best = {c, S, t0, w};
+        // håll fast vid förra bildrutans skala om inte de nya banden tydligt säger något annat
+        const pen = FIT_PRIOR ? n * (Math.abs(Math.log(S / FIT_PRIOR.S)) * .8 + Math.abs(w - FIT_PRIOR.w) * .2) : 0;
+        if (!best || c + pen < best.c + best.pen) best = {c, S, t0, w, pen};
       }
     }
   }
@@ -980,7 +992,7 @@ async function track() {
 
 // ===== Inställningar på kameran =====
 function setAuto(on) {
-  AI.auto = on; AI.smooth = null; AI.lostSince = null; AI.warp = null;
+  AI.auto = on; AI.smooth = null; AI.lostSince = null; AI.warp = null; AI.hist = []; AI.prior = null;
   $('autoNeck').textContent = 'Find neck automatically: ' + (on ? 'on' : 'off'); $('autoNeck').setAttribute('aria-pressed', on);
   if (on) { neck = null; setMsg('Looking for the guitar neck…'); }
 }
