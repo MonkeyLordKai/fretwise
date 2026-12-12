@@ -594,7 +594,7 @@ async function loadHands() {
     const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
     // lägre trösklar: greppande handen syns ofta bara delvis bakom halsen
     const opts = d => ({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate:d},
-                        runningMode:'VIDEO', numHands:2, minHandDetectionConfidence:.3, minHandPresenceConfidence:.3, minTrackingConfidence:.3});
+                        runningMode:'IMAGE', numHands:2, minHandDetectionConfidence:.3, minHandPresenceConfidence:.3, minTrackingConfidence:.3});
     // CPU ger samma resultat på alla datorer; GPU-varianten missade handen i våra tester
     hands = await HandLandmarker.createFromOptions(files, opts('CPU'));
     $('handBadge').hidden = false;
@@ -621,44 +621,60 @@ function where(p) {
 const onNeck = w => w.sf > -2.5 && w.sf < 7.5 && w.ff > -1.5 && w.ff < 15;
 let handsSeen = 0, allTips = [];
 
-// hitta greppande handen. Handen är ofta liten i bilden, så vi provar i tur och ordning:
-// 1) förstorat runt förra handen, 2) hela bilden, 3) förstorat runt halsen (handen sitter strax under den)
+// hitta greppande handen. Handspårningen är tränad mest på upprätta händer, och handen som greppar
+// kommer ofta in från sidan eller upp och ner. Därför provar vi bilden roterad och inzoomad:
+// först det som fungerade senast, sedan ett nytt förslag per bildruta ur listan nedan.
 const handCanvas = Object.assign(document.createElement('canvas'), {width: 512, height: 512});
 const handCtx = handCanvas.getContext('2d');
-let handClock = 0, lastHandAt = 0, handBox = null;
-function handsIn(x0, y0, side) {
+let lastHandAt = 0, handBox = null, lastRot = 0, lastRes = 512, tryIdx = 0;
+// [område, rotation, upplösning]
+const TRIES = [];
+for (const res of [512, 1024]) for (const kind of ['full', 'neck']) for (const rot of [0, 90, -90, 180]) TRIES.push([kind, rot, res]);
+// söker i en kvadrat (pixlar i videon) med mitt cx,cy och sida side, roterad rot grader
+function handsIn(cx, cy, side, rot, res = 512) {
+  const VW = video.videoWidth, VH = video.videoHeight, a = rot * Math.PI / 180;
+  if (!rot && res > 512 && side >= Math.max(VW, VH)) {          // hela bilden upprätt: skicka videon direkt, i full upplösning
+    return (hands.detect(video).landmarks || []).map(lm => lm.map(q => ({x: q.x, y: q.y})));
+  }
+  const S = Math.round(Math.min(res, side));   // upplösningen spelar roll, så båda provas (se TRIES)
+  if (handCanvas.width !== S) handCanvas.width = handCanvas.height = S;
+  handCtx.setTransform(1, 0, 0, 1, 0, 0); handCtx.fillStyle = '#000'; handCtx.fillRect(0, 0, S, S);
+  handCtx.translate(S / 2, S / 2); handCtx.rotate(a);
+  handCtx.drawImage(video, cx - side / 2, cy - side / 2, side, side, -S / 2, -S / 2, S, S);
+  handCtx.setTransform(1, 0, 0, 1, 0, 0);
+  const c = Math.cos(-a), sn = Math.sin(-a);
+  return (hands.detect(handCanvas).landmarks || []).map(lm => lm.map(q => {
+    const x = (q.x - .5) * side, y = (q.y - .5) * side;
+    return {x: (cx + x * c - y * sn) / VW, y: (cy + x * sn + y * c) / VH};
+  }));
+}
+function tryHands(kind, rot, res) {
   const VW = video.videoWidth, VH = video.videoHeight;
-  handCtx.fillStyle = '#000'; handCtx.fillRect(0, 0, 512, 512);
-  handCtx.drawImage(video, x0 * VW, y0 * VH, side * VW, side * VW, 0, 0, 512, 512);
-  handClock = Math.max(handClock + 1, performance.now());
-  return (hands.detectForVideo(handCanvas, handClock).landmarks || []).map(lm => lm.map(q => ({x: x0 + q.x * side, y: y0 + q.y * side * VW / VH})));
+  if (kind === 'full') return handsIn(VW / 2, VH / 2, Math.max(VW, VH), rot, res);
+  if (kind === 'hand') return handsIn(handBox.cx, handBox.cy, Math.min(Math.max(VW, VH), Math.max(VH * .3, handBox.size * 2.4)), rot, res);
+  // 'neck': runt banden 1–5, lite nedanför halsen där handen sitter
+  const xs = neck.map(q => q.x * VW), ys = neck.map(q => q.y * VH);
+  const len = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const side = Math.min(Math.max(VW, VH), Math.max(VH * .45, len * 1.6));
+  return handsIn((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2 + side * .1, side, rot, res);
 }
 function detectHands() {
   if (!hands || !neck || video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
-  const VW = video.videoWidth, VH = video.videoHeight, A = VH / VW; // side räknas i bildbredder
+  const VW = video.videoWidth, VH = video.videoHeight;
   let lms = [];
-  if (handBox && performance.now() - lastHandAt < 1000) {
-    const side = Math.min(1, Math.max(.22, handBox.size * 2.6));
-    lms = handsIn(handBox.cx - side / 2, handBox.cy - side / A / 2, side);
-  }
+  if (handBox && performance.now() - lastHandAt < 1000) lms = tryHands('hand', lastRot, lastRes);
   if (!lms.length) {
-    handClock = Math.max(handClock + 1, performance.now());
-    lms = hands.detectForVideo(video, handClock).landmarks || [];
-  }
-  if (!lms.length) {
-    const xs = neck.map(q => q.x), ys = neck.map(q => q.y * A);
-    const len = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-    const side = Math.min(1, Math.max(.25, len * 1.4));
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2 + side * .12;
-    lms = handsIn(cx - side / 2, (cy - side / 2) / A, side);
+    const [kind, rot, res] = TRIES[tryIdx];
+    lms = tryHands(kind, rot, res);
+    if (lms.length) { lastRot = rot; lastRes = res; } else tryIdx = (tryIdx + 1) % TRIES.length;
   }
   // om handen tappas en kort stund behålls förra läget, så att panelen inte blinkar
   if (!lms.length && performance.now() - lastHandAt < 600) return;
   if (lms.length) {
     lastHandAt = performance.now();
-    const all = lms.flat(), hx = all.map(q => q.x), hy = all.map(q => q.y * A);
-    handBox = {cx: (Math.min(...hx) + Math.max(...hx)) / 2, cy: (Math.min(...hy) + Math.max(...hy)) / 2 / A,
+    const all = lms.flat(), hx = all.map(q => q.x * VW), hy = all.map(q => q.y * VH);
+    handBox = {cx: (Math.min(...hx) + Math.max(...hx)) / 2, cy: (Math.min(...hy) + Math.max(...hy)) / 2,
                size: Math.max(Math.max(...hx) - Math.min(...hx), Math.max(...hy) - Math.min(...hy))};
   }
   handsSeen = lms.length;
