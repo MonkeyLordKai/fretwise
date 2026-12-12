@@ -582,7 +582,12 @@ function position(string, fret) {
 
 /* ===== Fingerkoll med handspårning (MediaPipe) ===== */
 const TIP = [8,12,16,20], FINGER = ['index','middle','ring','pinky'];
-const STRING_NAME = ['low E','A','D','G','B','high e'];
+// enkla ord för nybörjare: strängarna räknas uppifrån eller nerifrån som man håller gitarren
+const STRING_NAME = ['the top string (the thickest)', 'the 2nd string from the top', 'the 3rd string from the top',
+                     'the 3rd string from the bottom', 'the 2nd string from the bottom', 'the bottom string (the thinnest)'];
+const ORD = ['', '1st', '2nd', '3rd', '4th', '5th'];
+const FRET_NAME = f => f === 1 ? 'the 1st fret (the space closest to the headstock)' : `the ${ORD[f] || f + 'th'} fret`;
+const FRET_SHORT = f => `the ${ORD[f] || f + 'th'} fret`;
 const F5 = fretDist(5);
 let hands = null, handsLoading = false, lastVideoTime = -1, tips = null, result = null;
 let stable = {}, okSince = null, advancing = false, lastPanel = '';
@@ -629,7 +634,7 @@ const handCtx = handCanvas.getContext('2d');
 let lastHandAt = 0, handBox = null, lastRot = 0, lastRes = 512, tryIdx = 0;
 // [område, rotation, upplösning]
 const TRIES = [];
-for (const res of [512, 1024]) for (const kind of ['full', 'neck']) for (const rot of [0, 90, -90, 180]) TRIES.push([kind, rot, res]);
+for (const res of [512, 1024]) for (const kind of ['full', 'neck', 'wide']) for (const rot of [0, 90, -90, 180]) TRIES.push([kind, rot, res]);
 // söker i en kvadrat (pixlar i videon) med mitt cx,cy och sida side, roterad rot grader
 function handsIn(cx, cy, side, rot, res = 512) {
   const VW = video.videoWidth, VH = video.videoHeight, a = rot * Math.PI / 180;
@@ -649,13 +654,24 @@ function handsIn(cx, cy, side, rot, res = 512) {
   }));
 }
 function tryHands(kind, rot, res) {
+  return tryHandsRaw(kind, rot, res).filter(goodHand);
+}
+// en hand där alla fingertoppar hamnat i samma punkt är en felgissning
+function goodHand(lm) {
+  const VW = video.videoWidth, VH = video.videoHeight, P = i => [lm[i].x * VW, lm[i].y * VH];
+  const palm = Math.hypot(P(0)[0] - P(9)[0], P(0)[1] - P(9)[1]);
+  let spread = 0;
+  for (const i of TIP) for (const j of TIP) spread = Math.max(spread, Math.hypot(P(i)[0] - P(j)[0], P(i)[1] - P(j)[1]));
+  return palm > 4 && spread > palm * .3;
+}
+function tryHandsRaw(kind, rot, res) {
   const VW = video.videoWidth, VH = video.videoHeight;
   if (kind === 'full') return handsIn(VW / 2, VH / 2, Math.max(VW, VH), rot, res);
   if (kind === 'hand') return handsIn(handBox.cx, handBox.cy, Math.min(Math.max(VW, VH), Math.max(VH * .3, handBox.size * 2.4)), rot, res);
-  // 'neck': runt banden 1–5, lite nedanför halsen där handen sitter
+  // 'neck': tätt runt banden 1–5, 'wide': ett större område. Båda lite nedanför halsen där handen sitter
   const xs = neck.map(q => q.x * VW), ys = neck.map(q => q.y * VH);
   const len = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-  const side = Math.min(Math.max(VW, VH), Math.max(VH * .45, len * 1.6));
+  const side = Math.min(Math.max(VW, VH), kind === 'wide' ? Math.max(VH, len * 3) : Math.max(VH * .45, len * 1.6));
   return handsIn((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2 + side * .1, side, rot, res);
 }
 function detectHands() {
@@ -701,27 +717,35 @@ function hold(key, val) {
   return st.shown;
 }
 
+// Handspårningen blandar ofta ihop vilket finger som är vilket när den ser handen bakifrån.
+// Därför räknas en cirkel som rätt om NÅGON fingertopp sitter på den (varje fingertopp räknas bara en gång).
+// Bandet bedöms noga, strängen lite mildare: från sidan är fingertopparna delvis gömda bakom halsen.
+const STRING_TOL = 2.5;   // i strängar; sänk när kameran ser greppbrädan rakt framifrån
 function check() {
   if (!neck || !tips) return null;
-  const t = tips.map(where);
-  return CHORDS[current].f.map(([s,f,n]) => {
-    const on = w => Math.abs(w.sf - s) < .5 && w.ff > f - 1.25 && w.ff < f + .45;
-    const near = w => Math.abs(w.sf - s) < 1.6 && w.ff > f - 2.2 && w.ff < f + 1.3;
-    const want = t[n-1];
-    const state = hold(current + ':' + s, on(want) ? 'ok' : t.some(on) ? 'wrong' : near(want) ? 'near' : 'missing');
-    return {s, f, n, state, want};
+  const t = tips.map(where), want = CHORDS[current].f, pairs = [];
+  want.forEach(([s, f], ci) => t.forEach((w, ti) => {
+    const ds = Math.abs(w.sf - s), df = w.ff < f - 1.25 ? f - 1.25 - w.ff : w.ff > f + .45 ? w.ff - f - .45 : 0;
+    pairs.push({ci, ti, ds, df, cost: df * 2 + ds * .6});
+  }));
+  pairs.sort((a, b) => a.cost - b.cost);
+  const usedT = new Set(), match = {};
+  for (const pr of pairs) if (!(pr.ci in match) && !usedT.has(pr.ti)) { match[pr.ci] = pr; usedT.add(pr.ti); }
+  return want.map(([s, f, n], ci) => {
+    const m = match[ci];
+    const raw = m && m.df === 0 && m.ds < STRING_TOL ? 'ok' : m && m.df < 1.2 && m.ds < 4 ? 'near' : 'missing';
+    return {s, f, n, state: hold(current + ':' + s, raw), want: m ? t[m.ti] : null};
   });
 }
 
 // kort, konkret tips för den första fingret som inte sitter rätt
 function advice(r) {
-  const finger = FINGER[r.n-1], place = `the ${STRING_NAME[r.s]} string, fret ${r.f}`;
-  if (r.state === 'wrong') return `Use your ${finger} finger on ${place}.`;
-  const w = r.want;
-  if (!onNeck(w)) return `Place your ${finger} finger on ${place}.`;
-  if (Math.abs(w.sf - r.s) >= .5) return `Move your ${finger} finger ${w.sf < r.s ? 'toward the thinner strings' : 'toward the thicker strings'}, onto ${place}.`;
-  if (w.ff > r.f + .45) return `Bring your ${finger} finger back toward the headstock, to fret ${r.f}.`;
-  return `Bring your ${finger} finger closer to fret ${r.f}.`;
+  const finger = FINGER[r.n-1], w = r.want;
+  if (!w || !onNeck(w) || r.state === 'missing') return `Put your ${finger} finger on ${STRING_NAME[r.s]}, in ${FRET_NAME(r.f)}.`;
+  if (w.ff > r.f + .45) return `Slide your finger toward the headstock, into ${FRET_SHORT(r.f)}.`;
+  if (w.ff < r.f - 1.25) return `Slide your finger one space toward the body, into ${FRET_SHORT(r.f)}.`;
+  return w.sf < r.s ? `Move your finger down a string, toward the floor. Aim for ${STRING_NAME[r.s]}.`
+                    : `Move your finger up a string, toward your face. Aim for ${STRING_NAME[r.s]}.`;
 }
 
 function setHint(title, text) { $('hintTitle').textContent = title; $('hintText').textContent = text; }
@@ -792,11 +816,17 @@ function drawOverlay() {
     // pratbubbla vid första cirkeln som inte är klar, som i skissen
     const off = result && result.find(r => r.state !== 'ok');
     if (off && hands) {
+      // bubblan läggs ovanför halsen (inte över fingrarna), med en tunn linje ner till cirkeln
       const p = position(off.s, off.f), text = advice(off);
+      const W = neckWarp(), u = warpD(fretDist(off.f - 0.35), W) / warpD(fretDist(5), W);
+      const e = lerp(neck[0], neck[3], u), edgeY = f.y + e.y * f.h;          // halsens överkant vid det bandet
       const words = text.split(' '), lines = [''];
-      words.forEach(wd => { if ((lines[lines.length-1] + ' ' + wd).length > 40 && lines.length < 2) lines.push(wd); else lines[lines.length-1] = (lines[lines.length-1] + ' ' + wd).trim(); });
-      const w = Math.min(250, 24 + Math.max(...lines.map(l => l.length)) * 5.7), h = 30 + lines.length * 14, bx = Math.max(f.x + 4, Math.min(p.x - w/2, f.x + f.w - w - 4)), by = Math.max(f.y + 4, p.y - h - 26);
-      s += `<g pointer-events="none"><rect x="${bx}" y="${by}" width="${w}" height="${h}" rx="8" fill="#fff" opacity=".96"/>
+      words.forEach(wd => { if ((lines[lines.length-1] + ' ' + wd).length > 44 && lines.length < 3) lines.push(wd); else lines[lines.length-1] = (lines[lines.length-1] + ' ' + wd).trim(); });
+      const w = Math.min(290, 24 + Math.max(...lines.map(l => l.length)) * 5.8), h = 30 + lines.length * 14;
+      const bx = Math.max(f.x + 4, Math.min(p.x - w/2, f.x + f.w - w - 4));
+      const by = Math.max(f.y + 44, Math.min(edgeY, p.y - 20) - h - 70);
+      s += `<g pointer-events="none"><line x1="${p.x}" y1="${p.y - 15}" x2="${Math.max(bx + 12, Math.min(p.x, bx + w - 12))}" y2="${by + h}" stroke="#fff" stroke-width="1.5" stroke-dasharray="3 3" opacity=".85"/>
+        <rect x="${bx}" y="${by}" width="${w}" height="${h}" rx="8" fill="#fff" opacity=".96"/>
         <text x="${bx+12}" y="${by+18}" font-size="12" font-weight="700" fill="#3f7fc6">${result.some(r => r.state === 'ok') ? 'Almost there' : 'Place this finger'}</text>
         ${lines.map((l,k) => `<text x="${bx+12}" y="${by+34+k*14}" font-size="10.5" fill="#4b5563">${l}</text>`).join('')}</g>`;
     }
@@ -821,7 +851,7 @@ function render() {
   $('chordSub').textContent = `Open position · ${c.f.length} fingers`;
   $('diagram').innerHTML = diagram(c);
   const low = [0,1,2,3,4,5].find(s => !c.x.includes(s));
-  $('holdSub').textContent = `Strum slowly, from the ${STRING_NAME[low]} string.`;
+  $('holdSub').textContent = low === 0 ? 'Strum slowly over all the strings.' : `Strum slowly, starting from ${STRING_NAME[low]}.`;
   $('round').textContent = `Round ${round} of 3`;
   $('prog').innerHTML = progression.map((id, i) => {
     const sub = i === step ? 'Playing now' : i === (step + 1) % progression.length ? 'Up next' : '4 beats';
