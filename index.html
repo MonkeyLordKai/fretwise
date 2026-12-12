@@ -686,7 +686,7 @@ function detectHands() {
     if (lms.length) { lastRot = rot; lastRes = res; } else tryIdx = (tryIdx + 1) % TRIES.length;
   }
   // om handen tappas en kort stund behålls förra läget, så att panelen inte blinkar
-  if (!lms.length && performance.now() - lastHandAt < 600) return;
+  if (!lms.length && performance.now() - lastHandAt < (chordLocked ? 1200 : 600)) return;
   if (lms.length) {
     lastHandAt = performance.now();
     const all = lms.flat(), hx = all.map(q => q.x * VW), hy = all.map(q => q.y * VH);
@@ -708,12 +708,21 @@ function detectHands() {
   });
 }
 
-// ett läge byts först när det hållit i sig en stund, så att ringarna inte fladdrar
+// Ett läge byts först när det hållit i sig en stund, så att ringarna inte fladdrar.
+// Det går snabbt att bli grön (0,2 s) men tar längre tid att tappa grönt (0,7 s), och när hela ackordet
+// är grönt ("låst") krävs 1,2 s av fel i sträck. Ett riktigt fel syns alltså fortfarande, men ett
+// enstaka skakigt mätvärde gör det inte.
+let chordLocked = false;
 function hold(key, val) {
-  const now = performance.now(), st = stable[key];
-  if (!st) { stable[key] = {shown: val, cand: val, since: now}; return val; }
+  const now = performance.now();
+  const st = stable[key] ??= {shown: val, notOkSince: null, cand: val, since: now};
+  if (val === 'ok') st.notOkSince = null; else st.notOkSince ??= now;
   if (val !== st.cand) { st.cand = val; st.since = now; }
-  if (st.cand !== st.shown && now - st.since > 180) st.shown = st.cand;
+  if (st.shown === 'ok') {
+    if (val !== 'ok' && now - st.notOkSince > (chordLocked ? 1200 : 700)) st.shown = val;
+  } else if (val === 'ok') {
+    if (now - st.since > 200) st.shown = 'ok';
+  } else if (val !== st.shown && now - st.since > 200) st.shown = val;
   return st.shown;
 }
 
@@ -731,11 +740,13 @@ function check() {
   pairs.sort((a, b) => a.cost - b.cost);
   const usedT = new Set(), match = {};
   for (const pr of pairs) if (!(pr.ci in match) && !usedT.has(pr.ti)) { match[pr.ci] = pr; usedT.add(pr.ti); }
-  return want.map(([s, f, n], ci) => {
+  const res = want.map(([s, f, n], ci) => {
     const m = match[ci];
     const raw = m && m.df === 0 && m.ds < STRING_TOL ? 'ok' : m && m.df < 1.2 && m.ds < 4 ? 'near' : 'missing';
     return {s, f, n, state: hold(current + ':' + s, raw), want: m ? t[m.ti] : null};
   });
+  chordLocked = res.every(r => r.state === 'ok');
+  return res;
 }
 
 // kort, konkret tips för den första fingret som inte sitter rätt
@@ -761,7 +772,7 @@ function updatePanel() {
   else if (!hands) { title = 'Loading hand tracking'; text = 'This takes a few seconds the first time.'; }
   else if (!result && !handsSeen) { title = "Can't see your hand"; text = 'Keep your fretting hand in view of the camera, with some light on it.'; }
   else if (!result) { title = 'Hand found, but not on the neck'; text = 'Place your fingertips on the strings, near the circles.'; }
-  else if (!off) { title = 'All fingers in place'; text = 'Keep your fingertips curved and strum slowly.'; }
+  else if (!off) { title = 'That\'s it! Hold it there'; text = 'Keep your fingertips pressed down and strum slowly.'; }
   else { title = ok ? 'A small adjustment' : 'Place your fingers'; text = advice(off); }
   const key = [title, text, ok, total].join('|');
   if (key === lastPanel) return; lastPanel = key;
@@ -861,7 +872,7 @@ function render() {
   drawOverlay();
 }
 
-function select(i) { clearTimeout(timer); step = i; current = progression[i]; correct = 0; stable = {}; result = null; okSince = null; lastPanel = ''; render(); }
+function select(i) { chordLocked = false; clearTimeout(timer); step = i; current = progression[i]; correct = 0; stable = {}; result = null; okSince = null; lastPanel = ''; render(); }
 $('prog').onclick = e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); };
 
 // ===== Kamera: startar direkt när sidan öppnas =====
