@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>fretwise – Live practice</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:Inter,system-ui,sans-serif;background:#f7f8fa;color:#1f2937;display:grid;grid-template-columns:165px 1fr;min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+aside{background:#fff;border-right:1px solid #e8eaee;padding:24px 12px}
+.logo{font-size:20px;font-weight:700;margin:0 8px 40px}
+.logo{display:flex;align-items:center;gap:8px}
+#logoBox{width:32px;height:32px;flex:none;border:1px dashed #9ca3af;border-radius:6px}
+nav button{display:block;width:100%;text-align:left}
+nav div,nav button{padding:10px 14px;border-radius:7px;font-size:13px;color:#6b7280;margin-bottom:6px}
+nav .on{background:#3f7fc6;color:#fff;font-weight:600}
+main{padding:12px 24px 24px;display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:18px;align-content:start}
+header{grid-column:1/-1}
+header p{font-size:13px;color:#6b7280}
+h1{font-size:26px;margin:8px 0}
+.card{background:#fff;border-radius:14px;padding:18px}
+#stage{position:relative;background:#17211f;border-radius:14px;overflow:hidden;aspect-ratio:16/9;color:#fff}
+video,#overlay{position:absolute;inset:0;width:100%;height:100%}
+#msg{position:absolute;left:16px;bottom:14px;right:190px;font-size:13px;text-shadow:0 1px 4px #000}
+.tools{position:absolute;right:12px;bottom:12px;display:flex;background:#17211fdd;border-radius:9px}
+.tools button{color:#fff;padding:10px 12px;font-size:12px}
+.prog{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.prog button{text-align:left;background:#f4f5f7;border:1px solid transparent;border-radius:8px;padding:10px;font-size:20px;font-weight:700}
+.prog .on{background:#e4eefb;border-color:#3f7fc6;color:#3f7fc6}
+#name{font-size:46px;font-weight:700}
+#name small{font-size:15px;font-weight:400;color:#6b7280}
+#diagram{width:100%;margin:8px 0}
+.box{background:#e4eefb;border-radius:9px;padding:12px;font-size:12px}
+progress{width:100%;height:6px;accent-color:#3f7fc6}
+#panel{align-self:start}
+.head{display:flex;justify-content:space-between;align-items:center;gap:6px}
+#toggle{font-size:22px;line-height:1;padding:4px 9px;border-radius:6px;background:#f4f5f7}
+.closed #toggle{background:#fff}
+main.closed{grid-template-columns:minmax(0,1fr) 36px}
+.closed #panel{padding:0;background:none}
+.closed #panelBody,.closed .head p,.closed #name{display:none}
+.closed .head{justify-content:center}
+.small{border:1px solid #3f7fc6;color:#3f7fc6;border-radius:7px;padding:5px 10px;font-size:12px}
+dialog{margin:auto;border:0;border-radius:14px;padding:20px;width:min(360px,92vw);color:inherit}
+dialog::backdrop{background:#0006}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#picked{min-height:32px;font-weight:700;align-items:center}
+button:disabled{opacity:.4;cursor:default}
+main[hidden],#overview[hidden],#library[hidden]{display:none}
+#library{padding:24px;align-self:start;min-width:0}
+#library select{font:inherit;padding:7px;border:1px solid #d5d9df;border-radius:7px}
+#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+.tile{background:#fff;border-radius:12px;padding:12px}
+.tile .img{aspect-ratio:4/3;border:1px dashed #c5cad3;border-radius:8px;display:grid;place-items:center;font-size:11px;color:#6b7280;margin:8px 0}
+#overview{padding:24px;display:grid;gap:18px;align-content:start;max-width:900px;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.stats b{display:block;font-size:30px;margin:4px 0}
+.stats span,.muted{font-size:12px;color:#6b7280}
+.bars{display:flex;gap:10px;height:170px;margin-top:14px;align-items:flex-end;text-align:center;font-size:12px}
+.bars div{flex:1}
+.bars i{display:block;background:#3f7fc6;border-radius:5px 5px 0 0;margin:4px 0}
+.skill{display:grid;grid-template-columns:60px 1fr 40px;gap:10px;align-items:center;margin-top:10px;font-size:13px}
+#big{width:min(900px,95vw)}
+#bigImg{height:70vh;border:1px dashed #c5cad3;border-radius:10px;display:grid;place-items:center;color:#6b7280}
+#bigImg img,.tile .img img{max-width:100%;max-height:100%;object-fit:contain}
+#beats i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #3f7fc6;margin-right:6px}
+#beats i.on{background:#3f7fc6}
+.badges{position:absolute;left:12px;top:12px;display:flex;gap:6px;pointer-events:none}
+.badges span{background:#17211fcc;color:#fff;font-size:11px;font-weight:600;padding:5px 9px;border-radius:7px}
+.badges .live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff4d4d;margin-right:6px;vertical-align:1px}
+.badges span[hidden]{display:none}
+#fingerBox .head{font-size:12px}
+#fingerBox progress{margin-top:8px}
+#hint strong{display:block;font-size:15px;margin-bottom:3px}
+#hint p{font-size:12px;color:#4b5563;line-height:1.4}
+#hold{font-size:12px;color:#3f7fc6;font-weight:600;min-height:16px}
+#pulse{position:absolute;top:14px;right:14px;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:#17211f99;pointer-events:none}
+#pulse.on{background:#5ba3f0}
+#pulse.first{background:#ffb02e}
+.page{padding:24px;display:grid;gap:14px;align-content:start;max-width:700px;width:100%;min-width:0}
+.page[hidden]{display:none}
+.back{font-size:22px;justify-self:start;background:#fff;border-radius:8px;padding:2px 12px}
+.choice span{display:block;margin-top:6px}
+button.choice{text-align:left;padding:22px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+header div{text-align:right}
+header h1{font-size:20px;margin:0 0 2px}
+#stage.max{position:fixed;inset:0;z-index:100;width:100%;height:100%;border-radius:0}
+#stage:fullscreen{border-radius:0}
+@media(max-width:850px){body,main,main.closed{grid-template-columns:1fr}aside{padding:10px}.logo{margin:0 0 8px}nav{display:flex;overflow-x:auto}nav div{display:none}body{align-content:start}}
+/* hela övningsvyn får plats på skärmen utan scroll */
+@media(min-width:851px){
+  main{height:100vh;height:100dvh;overflow:hidden;grid-template-rows:auto minmax(0,1fr);padding-bottom:12px;gap:12px}
+  main>div{display:flex;flex-direction:column;min-height:0}
+  #stage{flex:1;min-height:0;aspect-ratio:auto!important}
+  main>div>.card{margin-top:12px!important;padding:12px}
+  .prog{margin-top:8px}
+  .prog button{padding:6px 10px;font-size:17px}
+  #panel{align-self:stretch;min-height:0;overflow:auto;padding:14px}
+  main.closed #panel{align-self:start}
+  #name{font-size:32px}
+  #panel{display:flex;flex-direction:column}
+  #panelBody{flex:1;display:flex;flex-direction:column;gap:8px}
+  #diagram{display:block;flex:1 1 0;min-height:120px;margin:4px 0}
+  #panel #metroBox{margin-top:auto!important;padding:10px}
+  #bpm{margin:4px 0!important}
+}
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo"><span id="logoBox"></span>fretwise</div>
+  <nav><button data-page="overview">Overview</button><button data-page="menu" class="on">▷ Live practice</button><button data-page="library">Chord library</button></nav>
+</aside>
+<main hidden>
+  <header><button class="back" aria-label="Back to practice menu">←</button><div><h1>Find your rhythm</h1><p>Beginner essentials / Lesson 03, Open chords</p></div></header>
+  <div>
+    <div id="stage">
+      <video id="video" autoplay playsinline muted></video>
+      <svg id="overlay"></svg>
+      <div class="badges"><span class="live" id="liveBadge" hidden>LIVE</span><span id="handBadge" hidden>✓ Hand tracking active</span></div>
+      <div id="pulse" hidden></div>
+      <div id="msg">Start the camera to begin.</div>
+      <div class="tools">
+        <button id="start">Start camera</button>
+        <button id="loadAI" hidden>Load AI</button>
+        <button id="autoNeck" hidden aria-pressed="true">Auto neck: on</button>
+        <button id="calib">Mark neck</button>
+        <input type="file" id="aiFile" accept=".onnx" hidden>
+        <button id="full">Fullscreen</button>
+      </div>
+    </div>
+    <div class="card" style="margin-top:18px"><div class="head"><strong>Your chord progression</strong><button id="new" class="small">+ New</button></div><div class="prog" id="prog"></div></div>
+  </div>
+  <section class="card" id="panel">
+    <div class="head">
+      <p style="font-size:12px;color:#6b7280">Current chord</p>
+      <button id="toggle" aria-expanded="true" aria-controls="panelBody" aria-label="Hide chord panel">›</button>
+    </div>
+    <div id="name"></div>
+    <div id="panelBody">
+    <svg id="diagram" viewBox="0 0 200 170"></svg>
+    <div class="box" id="fingerBox">
+      <div class="head"><strong>Finger placement</strong><span id="placeText">–</span></div>
+      <progress id="placeBar" max="3" value="0"></progress>
+    </div>
+    <div id="hint" aria-live="polite"><strong id="hintTitle">Get ready</strong><p id="hintText">Start the camera and mark the neck.</p></div>
+    <div id="hold"></div>
+    <div class="box" id="metroBox" style="margin-top:14px">
+      <div class="head"><strong>Metronome</strong><span><span id="bpmText">80</span> BPM</span></div>
+      <input id="bpm" type="range" min="40" max="200" value="80" aria-label="Tempo in beats per minute" style="width:100%;margin:10px 0">
+      <div class="head"><span id="beats"><i></i><i></i><i></i><i></i></span><button class="small" id="metro">Start</button></div>
+    </div>
+    </div>
+  </section>
+</main>
+<div id="menu" class="page">
+  <h1>Live practice</h1><p class="muted">What do you want to practice?</p>
+  <div class="stats">
+    <button class="card choice" data-go="quiz"><strong>Chord quiz</strong><span>Name the chord from its diagram</span></button>
+    <button class="card choice" data-go="rhythm"><strong>Rhythm</strong><span>Tap along with the metronome</span></button>
+    <button class="card choice" data-go="practice"><strong>Chord progressions</strong><span>Play chord changes with your camera</span></button>
+  </div>
+</div>
+<div id="quiz" class="page" hidden>
+  <button class="back" aria-label="Back to practice menu">←</button>
+  <h1>Which chord is this?</h1>
+  <div class="card"><svg id="quizDiagram" viewBox="0 0 200 170" style="width:100%;max-height:260px"></svg>
+    <div class="row" id="answers"></div><p id="result" aria-live="polite"></p>
+    <button class="small" id="next">Next chord</button> <span class="muted" id="score"></span></div>
+</div>
+<div id="rhythm" class="page" hidden>
+  <button class="back" aria-label="Back to practice menu">←</button>
+  <h1>Rhythm practice</h1><p class="muted">Start the metronome, then tap on each beat.</p>
+  <div id="rhythmSlot"></div>
+  <button class="card choice" id="tap" style="text-align:center">Tap</button>
+  <p id="timing" aria-live="polite"></p>
+</div>
+<div id="library" hidden>
+  <h1>Chord library</h1>
+  <div class="row"><select id="root" aria-label="Root note"></select><select id="type" aria-label="Chord type"></select></div>
+  <div id="tiles"></div>
+</div>
+<dialog id="big" aria-labelledby="bigName">
+  <div class="head"><h1 id="bigName"></h1><button class="small" id="bigClose">Close</button></div>
+  <div id="bigImg"></div>
+</dialog>
+<div id="overview" hidden>
+  <div><h1>Your progress</h1><p class="muted">The last 7 days. Example data.</p></div>
+  <div class="stats">
+    <div class="card">Practice time<b>118 min</b><span>28 min more than the week before</span></div>
+    <div class="card">Days in a row<b>5</b><span>Practice tomorrow to make it 6</span></div>
+    <div class="card">Chords completed<b>42</b><span>In the last 7 days</span></div>
+  </div>
+  <div class="card"><strong>Weekly goal: 150 minutes</strong><progress max="150" value="118"></progress><span class="muted">32 minutes to go</span></div>
+  <div class="card"><strong>Minutes practiced per day</strong><div class="bars" id="bars"></div></div>
+  <div class="card"><strong>How often you get each chord right</strong><div id="skills"></div>
+    <p class="muted" style="margin:14px 0">Fmaj7 needs the most work.</p>
+    <button class="small" id="practiceWeak">Practice Fmaj7</button></div>
+</div>
+<dialog id="editor" aria-label="New chord progression">
+  <strong>New chord progression</strong>
+  <div class="row" id="choices"></div>
+  <div class="row" id="picked"></div>
+  <div class="row">
+    <button class="small" id="save">Save progression</button>
+    <button class="small" id="undo">Remove last</button>
+    <button class="small" id="cancel">Cancel</button>
+  </div>
+</dialog>
+<script>
+// [sträng (0 = låga E), band, finger]
+const CHORDS = [
+  {n:'C',  t:'major', f:[[4,1,1],[2,2,2],[1,3,3]], x:[0],   o:[3,5]},
+  {n:'G',  t:'major', f:[[1,2,1],[0,3,2],[5,3,3]], x:[],    o:[2,3,4]},
+  {n:'A',  t:'minor', f:[[4,1,1],[2,2,2],[3,2,3]], x:[0],   o:[1,5]},
+  {n:'F',  t:'maj7',  f:[[4,1,1],[3,2,2],[2,3,3]], x:[0,1], o:[5]},
+  {n:'D',  t:'major', f:[[3,2,1],[5,2,2],[4,3,3]], x:[0,1], o:[2]},
+  {n:'D',  t:'minor', f:[[5,1,1],[3,2,2],[4,3,3]], x:[0,1], o:[2]},
+  {n:'E',  t:'major', f:[[3,1,1],[1,2,2],[2,2,3]], x:[],    o:[0,4,5]},
+  {n:'E',  t:'minor', f:[[1,2,2],[2,2,3]],         x:[],    o:[0,3,4,5]},
+  {n:'A',  t:'major', f:[[2,2,1],[3,2,2],[4,2,3]], x:[0],   o:[1,5]}
+];
+const label = c => c.n + (c.t==='minor' ? 'm' : c.t==='maj7' ? 'maj7' : '');
+let progression = [0,1,2,3], step = 0, draft = [];
+const $ = id => document.getElementById(id);
+const video = $('video'), overlay = $('overlay'), stage = $('stage');
+let current = 0, correct = 0, neck = null, clicks = null, timer = null;
+
+/* ===== HÄR KOPPLAS ER AI IN =====
+   Kedjan: hals-AI (ONNX, tränad i Roboflow) -> räta ut halsen -> hitta de sex strängarna
+   med bildbehandling -> band från AI:ns band-detektioner -> fyra hörn som resten av appen använder:
+   [sadel vid låga E, sadel vid höga e, band 5 vid höga e, band 5 vid låga E], 0–1 av videobilden. */
+const AI = {session: null, busy: false, lastRun: 0, quad: null, smooth: null, lostSince: null, auto: true, status: ''};
+const NET = 640, CLS = {fret: 0, neck: 1, nut: 2};
+const netCanvas = Object.assign(document.createElement('canvas'), {width: NET, height: NET});
+const netCtx = netCanvas.getContext('2d', {willReadFrequently: true});
+const cropCanvas = document.createElement('canvas');
+const cropCtx = cropCanvas.getContext('2d', {willReadFrequently: true});
+
+async function initAI(buffer) {
+  try {
+    ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+    ort.env.wasm.numThreads = 1;
+    const data = buffer || await (await fetch('neck.onnx')).arrayBuffer();
+    try { AI.session = await ort.InferenceSession.create(data, {executionProviders: ['webgpu', 'wasm']}); }
+    catch (e) { AI.session = await ort.InferenceSession.create(data, {executionProviders: ['wasm']}); }
+    $('loadAI').hidden = true;
+    $('autoNeck').hidden = false;
+    setMsg('AI loaded. Point the camera at the guitar neck.');
+  } catch (e) {
+    // en sida som öppnas direkt från disken får inte läsa filer bredvid sig: låt användaren välja filen
+    $('loadAI').hidden = false;
+    setMsg('Choose "Load AI" and pick neck.onnx to find the neck automatically, or use "Mark neck".');
+  }
+}
+function setMsg(t) { clearTimeout(msgTimer); $('msg').textContent = t; }
+
+// körs varje bildruta; startar en ny AI-körning när den förra är klar och returnerar senaste hörnen
+async function detectNeck(videoElement) {
+  if (!AI.session || !AI.auto || !videoElement.videoWidth) return null;
+  if (!AI.busy && performance.now() - AI.lastRun > 120) {
+    AI.busy = true; AI.lastRun = performance.now();
+    runNeckAI(videoElement).then(q => {
+      if (q) { AI.lostSince = null; AI.smooth = smoothQuad(AI.smooth, q, videoElement); }
+      else AI.lostSince ??= performance.now();
+    }).catch(e => console.warn(e)).finally(() => AI.busy = false);
+  }
+  if (AI.lostSince && performance.now() - AI.lostSince > 1500) { AI.smooth = null; return 'lost'; }
+  return AI.smooth;
+}
+
+// små skakningar ignoreras, riktiga rörelser följs snabbt
+function smoothQuad(prev, q, v) {
+  if (!prev) return q;
+  return prev.map((p, i) => {
+    const d = Math.hypot((q[i].x - p.x) * v.videoWidth, (q[i].y - p.y) * v.videoHeight);
+    if (d < 2.5) return p;
+    const a = Math.min(.8, Math.max(.2, (d - 2.5) / 30));
+    return {x: p.x + (q[i].x - p.x) * a, y: p.y + (q[i].y - p.y) * a};
+  });
+}
+
+async function runNeckAI(v) {
+  const VW = v.videoWidth, VH = v.videoHeight;
+  // 1. bilden sträcks till 640×640, precis som i träningen
+  netCtx.drawImage(v, 0, 0, NET, NET);
+  const px = netCtx.getImageData(0, 0, NET, NET).data, n = NET * NET, input = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) { input[i] = px[i*4] / 255; input[n + i] = px[i*4+1] / 255; input[2*n + i] = px[i*4+2] / 255; }
+  const out = await AI.session.run({[AI.session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, NET, NET])});
+  const det = out[AI.session.outputNames[0]].data, protos = out[AI.session.outputNames[1]].data;
+  const A = 8400, at = (row, i) => det[row * A + i];          // rad 0–3 låda, 4–6 klasser, 7–38 maskkoefficienter
+  const best = cls => { let bi = -1, bs = .4; for (let i = 0; i < A; i++) { const s = at(4 + cls, i); if (s > bs) { bs = s; bi = i; } } return bi; };
+  const ni = best(CLS.neck); if (ni < 0) return null;
+  const sx = VW / NET, sy = VH / NET;
+
+  // 2. halsens mask (160×160) -> punkter i videobilden
+  const cx = at(0, ni), cy = at(1, ni), bw = at(2, ni), bh = at(3, ni);
+  const x0 = Math.max(0, (cx - bw/2) / 4) | 0, x1 = Math.min(160, (cx + bw/2) / 4) | 0, y0 = Math.max(0, (cy - bh/2) / 4) | 0, y1 = Math.min(160, (cy + bh/2) / 4) | 0;
+  const coef = []; for (let k = 0; k < 32; k++) coef.push(at(7 + k, ni));
+  const pts = [];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    let s = 0; for (let k = 0; k < 32; k++) s += coef[k] * protos[k * 25600 + y * 160 + x];
+    if (s > 0) pts.push({x: (x * 4 + 2) * sx, y: (y * 4 + 2) * sy});   // sigmoid(s) > 0.5
+  }
+  if (pts.length < 30) return null;
+
+  // 3. halsens riktning (huvudaxel) och sadeln för att veta vilket håll som är huvudet
+  let mx = 0, my = 0; pts.forEach(p => { mx += p.x; my += p.y; }); mx /= pts.length; my /= pts.length;
+  let sxx = 0, syy = 0, sxy = 0; pts.forEach(p => { const dx = p.x - mx, dy = p.y - my; sxx += dx*dx; syy += dy*dy; sxy += dx*dy; });
+  const th = .5 * Math.atan2(2 * sxy, sxx - syy);
+  let u = {x: Math.cos(th), y: Math.sin(th)};
+  const nuti = best(CLS.nut);
+  const nut = nuti >= 0 ? {x: at(0, nuti) * sx, y: at(1, nuti) * sy} : null;
+  // band-detektioner (används för riktning och bandavstånd)
+  const fretPts = [];
+  for (let i = 0; i < A; i++) if (at(4 + CLS.fret, i) > .35) fretPts.push({x: at(0, i) * sx, y: at(1, i) * sy});
+  // u ska peka från sadeln mot kroppen
+  if (nut) { if ((nut.x - mx) * u.x + (nut.y - my) * u.y > 0) u = {x: -u.x, y: -u.y}; }
+  else if (AI.lastU) { if (u.x * AI.lastU.x + u.y * AI.lastU.y < 0) u = {x: -u.x, y: -u.y}; }   // samma håll som förut
+  else {
+    // ingen sadel i bild: banden sitter tätare mot kroppen, så avstånden visar riktningen
+    const a = [...new Set(fretPts.map(f => Math.round(((f.x - mx) * u.x + (f.y - my) * u.y) / 3) * 3))].sort((p, q) => p - q);
+    if (a.length < 4) return null;
+    let trend = 0; for (let i = 2; i < a.length; i++) trend += (a[i] - a[i-1]) - (a[i-1] - a[i-2]);
+    if (trend > 0) u = {x: -u.x, y: -u.y};            // avstånden växer längs u: då ligger kroppen åt andra hållet
+  }
+  AI.lastU = u;
+  let vv = {x: -u.y, y: u.x}; if (vv.y > 0) vv = {x: -vv.x, y: -vv.y};          // v pekar uppåt i bilden (låga E-sidan)
+  const pa = pts.map(p => (p.x - mx) * u.x + (p.y - my) * u.y).sort((a, b) => a - b);
+  const pb = pts.map(p => (p.x - mx) * vv.x + (p.y - my) * vv.y).sort((a, b) => a - b);
+  const q = (arr, f) => arr[Math.min(arr.length - 1, Math.max(0, Math.round(f * (arr.length - 1))))];
+  const a0 = q(pa, .01), a1 = q(pa, .99), b0 = q(pb, .02), b1 = q(pb, .98);
+  const C = {x: mx + u.x * (a0 + a1) / 2 + vv.x * (b0 + b1) / 2, y: my + u.y * (a0 + a1) / 2 + vv.y * (b0 + b1) / 2};
+  const hl = (a1 - a0) / 2 * 1.06, hw = (b1 - b0) / 2 * 1.36;
+  // halsens kontur börjar vid sadeln (så märktes träningsbilderna). Bara om den änden går ut ur bilden är sadeln dold.
+  const endPt = {x: mx + u.x * a0, y: my + u.y * a0}, edge = .015;
+  const nutOffscreen = !nut && (endPt.x < VW * edge || endPt.x > VW * (1 - edge) || endPt.y < VH * edge || endPt.y > VH * (1 - edge));
+  if (hw < 4) return null;
+
+  // 4. räta ut halsen: sadeln till vänster, låga E överst, 200 px hög
+  const OUT_H = 200, ow = Math.min(1600, Math.round(OUT_H * hl / hw));
+  const P0 = {x: C.x - u.x * hl + vv.x * hw, y: C.y - u.y * hl + vv.y * hw};
+  const kx = ow / (2 * hl), ky = OUT_H / (2 * hw);
+  const toCrop = p => ({x: ((p.x - P0.x) * u.x + (p.y - P0.y) * u.y) * kx, y: -((p.x - P0.x) * vv.x + (p.y - P0.y) * vv.y) * ky});
+  const toVideo = (x, y) => ({x: P0.x + u.x * x / kx - vv.x * y / ky, y: P0.y + u.y * x / kx - vv.y * y / ky});
+  cropCanvas.width = ow; cropCanvas.height = OUT_H;
+  cropCtx.setTransform(u.x * kx, -vv.x * ky, u.y * kx, -vv.y * ky, -(P0.x * u.x + P0.y * u.y) * kx, (P0.x * vv.x + P0.y * vv.y) * ky);
+  cropCtx.drawImage(v, 0, 0);
+  cropCtx.setTransform(1, 0, 0, 1, 0, 0);
+  const img = cropCtx.getImageData(0, 0, ow, OUT_H);
+
+  // halsens över- och underkant i den uträtade bilden, som stöd för strängsökningen
+  const bins = 48, top = new Array(bins).fill(1e9), bot = new Array(bins).fill(-1e9);
+  pts.forEach(p => { const c = toCrop(p), b = Math.floor(c.x / ow * bins); if (b >= 0 && b < bins) { top[b] = Math.min(top[b], c.y); bot[b] = Math.max(bot[b], c.y); } });
+  const edges = fitEdges(top, bot, ow, bins);
+  if (!edges) return null;
+
+  // 5. strängarna
+  const nutC = nut ? toCrop(nut) : null;
+  const nutX = nutC && nutC.x >= 0 && nutC.x < .3 * ow ? nutC.x : .028 * ow;
+  const s = fitStrings(img, nutX, edges);
+  if (!s) return null;
+  const L0 = toVideo(s.xs, s.y0[0]), H0 = toVideo(s.xs, s.y0[5]), L1 = toVideo(s.xe, s.y1[0]), H1 = toVideo(s.xe, s.y1[5]);
+
+  // 6. bandavstånd från AI:ns band-detektioner (bandformeln anpassas till dem)
+  const mid0 = {x: (L0.x + H0.x) / 2, y: (L0.y + H0.y) / 2}, mid1 = {x: (L1.x + H1.x) / 2, y: (L1.y + H1.y) / 2};
+  const len = Math.hypot(mid1.x - mid0.x, mid1.y - mid0.y), dir = {x: (mid1.x - mid0.x) / len, y: (mid1.y - mid0.y) / len};
+  const frets = [];
+  for (const f of fretPts) {
+    const t = (f.x - mid0.x) * dir.x + (f.y - mid0.y) * dir.y;
+    if (t > -len * .05 && !frets.some(o => Math.abs(o - t) < 4)) frets.push(t);
+  }
+  // med synlig sadel börjar strängarna vid band 0; annars passas även var sadeln ligger (kan vara utanför bild)
+  const fit = fitScale(frets, nutOffscreen);
+  if (!fit && nutOffscreen) return null;
+  const scale = fit ? fit.S : len / fretDist(19.5), t0 = fit ? fit.t0 : 0;
+
+  // 7. fyra hörn i appens format (strängarna ligger 8 % in från kanten, se position())
+  const dl = {x: (L1.x - L0.x), y: (L1.y - L0.y)}, dlen = Math.hypot(dl.x, dl.y), dh = {x: (H1.x - H0.x), y: (H1.y - H0.y)}, dhlen = Math.hypot(dh.x, dh.y);
+  const at5 = scale * fretDist(5);
+  const Ln = {x: L0.x + dl.x / dlen * t0, y: L0.y + dl.y / dlen * t0}, Hn = {x: H0.x + dh.x / dhlen * t0, y: H0.y + dh.y / dhlen * t0};
+  const L5 = {x: Ln.x + dl.x / dlen * at5, y: Ln.y + dl.y / dlen * at5}, H5 = {x: Hn.x + dh.x / dhlen * at5, y: Hn.y + dh.y / dhlen * at5};
+  const out8 = (a, b) => ({x: a.x + (a.x - b.x) * (.08 / .84), y: a.y + (a.y - b.y) * (.08 / .84)});
+  return [out8(Ln, Hn), out8(Hn, Ln), out8(H5, L5), out8(L5, H5)].map(p => ({x: p.x / VW, y: p.y / VH}));
+}
+
+function fitLine(xs, ys) {
+  const n = xs.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; sxx += xs[i]*xs[i]; sxy += xs[i]*ys[i]; }
+  const b = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1); return [(sy - b * sx) / n, b];
+}
+function fitEdges(top, bot, ow, bins) {
+  const xs = [], ts = [], bs = [];
+  for (let i = 0; i < bins; i++) if (top[i] < 1e8) { xs.push((i + .5) * ow / bins); ts.push(top[i]); bs.push(bot[i]); }
+  if (xs.length < 6) return null;
+  const k = Math.floor(xs.length * .05), e = Math.ceil(xs.length * .95);
+  return [fitLine(xs.slice(k, e), ts.slice(k, e)), fitLine(xs.slice(k, e), bs.slice(k, e))];
+}
+
+// skalan S (sadel -> stall i pixlar) och sadelns läge t0 som bäst förklarar var banden syns:
+// band k ligger på t0 + S·(1 − 2^(−k/12)). Med synlig sadel är t0 = 0.
+function fitScale(ts, withOffset) {
+  if (ts.length < (withOffset ? 4 : 3)) return null;
+  const tmax = Math.max(...ts), tmin = Math.min(...ts); let best = null;
+  for (let i = 0; i < 200; i++) {
+    const S = Math.max(tmax - (withOffset ? tmin : 0), 1) / fretDist(24) * Math.pow(fretDist(24) / fretDist(3), i / 199);
+    const offs = withOffset ? Array.from({length: 41}, (_, j) => tmin - S * fretDist(8) + j * S * fretDist(8) / 40) : [0];
+    for (const t0 of offs) {
+      if (withOffset && t0 > tmin) continue;
+      let c = 0;
+      for (const t of ts) {
+        let m = 1e9;
+        for (let k = 1; k <= 24; k++) { const r = Math.abs(t - t0 - S * fretDist(k)) / (S * (fretDist(k) - fretDist(k - 1))); if (r < m) m = r; }
+        c += Math.min(.5, m);
+      }
+      if (!best || c < best.c) best = {c, S, t0};
+    }
+  }
+  return best.c / ts.length < .2 ? best : null;
+}
+
+/* Strängsökning: strängar är tunna ljusa (eller mörka) nästan vågräta linjer i den uträtade bilden.
+   Samma metod som förmärkte träningsbilderna. */
+function fitStrings(img, nutX, edges) {
+  const w = img.width, h = img.height, d = img.data, g = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = .299 * d[i*4] + .587 * d[i*4+1] + .114 * d[i*4+2];
+  const gb = blur(g, w, h);
+  const pos = new Float32Array(w * h), neg = new Float32Array(w * h);
+  for (let y = 4; y < h - 4; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, r = gb[i] - .5 * (gb[i - 3*w] + gb[i + 3*w]);
+    if (r > 0) pos[i] = r; else neg[i] = -r;
+  }
+  const edgeAt = x => [edges[0][0] + edges[0][1] * x, edges[1][0] + edges[1][1] * x];
+  let best = null;
+  for (const r of [norm(pos), norm(neg)]) {
+    const x0 = Math.min(w - 20, Math.max(0, nutX) + .02 * w) | 0, lw = [x0, Math.min(w - 10, x0 + .18 * w) | 0], rw = [(.8 * w) | 0, w - 2];
+    const xl = (lw[0] + lw[1]) / 2, xr = (rw[0] + rw[1]) / 2;
+    const L = comb(profile(r, w, h, lw), h, edgeAt(xl)), R = comb(profile(r, w, h, rw), h, edgeAt(xr));
+    // förfina alla fyra tal tillsammans längs hela halsen
+    const N = 60, cols = [], ts = [];
+    for (let k = 0; k < N; k++) { const x = x0 + (w - 3 - x0) * k / (N - 1); cols.push(Math.round(x)); ts.push((x - xl) / (xr - xl)); }
+    let top = null;
+    for (let a = -3; a <= 3; a++) for (let b = -1; b <= 1; b += .25) for (let c = -3; c <= 3; c++) for (let e = -1; e <= 1; e += .25) {
+      const cL = L.c + a, sL = L.s + b, cR = R.c + c, sR = R.s + e; let sum = 0;
+      for (let k = 0; k < N; k++) for (let j = 0; j < 6; j++) {
+        const o = j - 2.5, yl = cL + sL * o, yr = cR + sR * o, y = Math.round(yl + (yr - yl) * ts[k]);
+        if (y >= 0 && y < h) sum += r[y * w + cols[k]];
+      }
+      if (!top || sum > top.sum) top = {sum, cL, sL, cR, sR};
+    }
+    if (!best || top.sum > best.sum) best = {...top, xl, xr};
+  }
+  const ys = x => { const t = (x - best.xl) / (best.xr - best.xl); return [0,1,2,3,4,5].map(j => { const o = j - 2.5, a = best.cL + best.sL * o, b = best.cR + best.sR * o; return a + (b - a) * t; }); };
+  const xs = Math.max(0, nutX), xe = w - 1;
+  return {xs, xe, y0: ys(xs), y1: ys(xe)};
+}
+function blur(src, w, h) {        // gaussisk oskärpa: bred längs strängarna, smal tvärs över
+  const kx = gauss(2.5, 7), ky = gauss(.7, 2), tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -7; k <= 7; k++) s += src[y * w + Math.min(w - 1, Math.max(0, x + k))] * kx[k + 7]; tmp[y * w + x] = s; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -2; k <= 2; k++) s += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x] * ky[k + 2]; out[y * w + x] = s; }
+  return out;
+}
+function gauss(sig, r) { const k = []; let s = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-i*i / (2*sig*sig)); k.push(v); s += v; } return k.map(v => v / s); }
+function norm(r) {
+  const sample = []; for (let i = 0; i < r.length; i += 7) sample.push(r[i]); sample.sort((a, b) => a - b);
+  const cap = sample[Math.floor(sample.length * .995)] + 1e-6, out = new Float32Array(r.length);
+  for (let i = 0; i < r.length; i++) out[i] = Math.min(r[i], cap) / cap; return out;
+}
+function profile(r, w, h, [a, b]) { const p = new Float32Array(h); for (let y = 0; y < h; y++) { let s = 0; for (let x = a; x < b; x++) s += r[y * w + x]; p[y] = s / Math.max(1, b - a); } return p; }
+function interp(p, y) { if (y < 0 || y > p.length - 1) return 0; const i = Math.floor(y), f = y - i; return i + 1 < p.length ? p[i] * (1 - f) + p[i + 1] * f : p[i]; }
+// sex jämnt fördelade linjer inne på greppbrädan: 72–95 % av bredden, ungefär centrerade
+function comb(p, h, [t, b]) {
+  const wid = b - t, mid = (t + b) / 2; let best = {score: -1e9, c: mid, s: .84 * wid / 5};
+  for (let c = mid - .07 * wid; c <= mid + .07 * wid; c += .5) for (let s = .72 * wid / 5; s <= .95 * wid / 5; s += .25) {
+    if (c - 2.5 * s < 2 || c + 2.5 * s > h - 3) continue;
+    const v = [0,1,2,3,4,5].map(j => interp(p, c + s * (j - 2.5))), m = v.reduce((a, x) => a + x, 0) / 6;
+    const sd = Math.sqrt(v.reduce((a, x) => a + (x - m) * (x - m), 0) / 6), score = m * 6 - .9 * sd;
+    if (score > best.score) best = {score, c, s};
+  }
+  return best;
+}
+
+const lerp = (a,b,t) => ({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t});
+const fretDist = n => 1 - Math.pow(2, -n/12);
+
+function frame() {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  if (!video.videoWidth) return {x:0, y:0, w:W, h:H};
+  const k = Math.min(W / video.videoWidth, H / video.videoHeight);
+  const w = video.videoWidth * k, h = video.videoHeight * k;
+  return {x:(W-w)/2, y:(H-h)/2, w, h};
+}
+
+function position(string, fret) {
+  const u = fretDist(fret - 0.35) / fretDist(5);   // strax bakom bandet
+  const v = 0.08 + 0.84 * string / 5;              // strängarna ligger innanför kanten
+  const p = lerp(lerp(neck[0],neck[3],u), lerp(neck[1],neck[2],u), v);
+  const f = frame();
+  return {x:f.x + p.x*f.w, y:f.y + p.y*f.h};
+}
+
+/* ===== Fingerkoll med handspårning (MediaPipe) ===== */
+const TIP = [8,12,16,20], FINGER = ['index','middle','ring','pinky'];
+const STRING_NAME = ['low E','A','D','G','B','high e'];
+const F5 = fretDist(5);
+let hands = null, handsLoading = false, lastVideoTime = -1, tips = null, result = null;
+let stable = {}, okSince = null, advancing = false, lastPanel = '';
+
+async function loadHands() {
+  if (hands || handsLoading) return; handsLoading = true;
+  try {
+    const {FilesetResolver, HandLandmarker} = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const opts = d => ({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate:d},
+                        runningMode:'VIDEO', numHands:2, minHandDetectionConfidence:.5, minTrackingConfidence:.5});
+    try { hands = await HandLandmarker.createFromOptions(files, opts('GPU')); }
+    catch (e) { hands = await HandLandmarker.createFromOptions(files, opts('CPU')); }
+    $('handBadge').hidden = false;
+  } catch (e) { setHint('Hand tracking unavailable', 'Check your internet connection and reload the page.'); }
+  handsLoading = false;
+}
+
+// punkt i videobilden (0–1) -> {ff: band, sf: sträng} på halsen (omvänd position())
+function where(p) {
+  const [A,B,C,D] = [neck[0],neck[1],neck[2],neck[3]];
+  let u = .5, v = .5;
+  for (let i = 0; i < 14; i++) {
+    const qx = (1-u)*(1-v)*A.x + u*(1-v)*D.x + (1-u)*v*B.x + u*v*C.x - p.x;
+    const qy = (1-u)*(1-v)*A.y + u*(1-v)*D.y + (1-u)*v*B.y + u*v*C.y - p.y;
+    const ux = (1-v)*(D.x-A.x) + v*(C.x-B.x), uy = (1-v)*(D.y-A.y) + v*(C.y-B.y);
+    const vx = (1-u)*(B.x-A.x) + u*(C.x-D.x), vy = (1-u)*(B.y-A.y) + u*(C.y-D.y);
+    const det = ux*vy - uy*vx; if (Math.abs(det) < 1e-12) break;
+    u -= (qx*vy - vx*qy) / det; v -= (ux*qy - qx*uy) / det;
+  }
+  const ff = -12 * Math.log2(Math.max(.02, 1 - u*F5));
+  return {ff, sf: (v - .08) / .84 * 5, p};
+}
+const onNeck = w => w.sf > -1.5 && w.sf < 6.5 && w.ff > -.6 && w.ff < 14;
+
+// hitta greppande handen (flest fingertoppar över halsen) och jämna ut rörelsen
+function detectHands() {
+  if (!hands || !neck || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  const res = hands.detectForVideo(video, performance.now());
+  let best = null, count = 0;
+  (res.landmarks || []).forEach(lm => {
+    const n = TIP.filter(i => onNeck(where(lm[i]))).length;
+    if (n > count) { count = n; best = lm; }
+  });
+  if (!best) { tips = null; return; }
+  const pts = TIP.map(i => ({x: best[i].x, y: best[i].y}));
+  tips = !tips ? pts : tips.map((t,k) => {
+    const d = Math.hypot(pts[k].x - t.x, pts[k].y - t.y), a = Math.min(.85, Math.max(.25, d / .025));
+    return {x: t.x + (pts[k].x - t.x)*a, y: t.y + (pts[k].y - t.y)*a};
+  });
+}
+
+// ett läge byts först när det hållit i sig en stund, så att ringarna inte fladdrar
+function hold(key, val) {
+  const now = performance.now(), st = stable[key];
+  if (!st) { stable[key] = {shown: val, cand: val, since: now}; return val; }
+  if (val !== st.cand) { st.cand = val; st.since = now; }
+  if (st.cand !== st.shown && now - st.since > 180) st.shown = st.cand;
+  return st.shown;
+}
+
+function check() {
+  if (!neck || !tips) return null;
+  const t = tips.map(where);
+  return CHORDS[current].f.map(([s,f,n]) => {
+    const on = w => Math.abs(w.sf - s) < .5 && w.ff > f - 1.25 && w.ff < f + .45;
+    const near = w => Math.abs(w.sf - s) < 1.6 && w.ff > f - 2.2 && w.ff < f + 1.3;
+    const want = t[n-1];
+    const state = hold(current + ':' + s, on(want) ? 'ok' : t.some(on) ? 'wrong' : near(want) ? 'near' : 'missing');
+    return {s, f, n, state, want};
+  });
+}
+
+// kort, konkret tips för den första fingret som inte sitter rätt
+function advice(r) {
+  const finger = FINGER[r.n-1], place = `the ${STRING_NAME[r.s]} string, fret ${r.f}`;
+  if (r.state === 'wrong') return `Use your ${finger} finger on ${place}.`;
+  const w = r.want;
+  if (!onNeck(w)) return `Place your ${finger} finger on ${place}.`;
+  if (Math.abs(w.sf - r.s) >= .5) return `Move your ${finger} finger ${w.sf < r.s ? 'toward the thinner strings' : 'toward the thicker strings'}, onto ${place}.`;
+  if (w.ff > r.f + .45) return `Bring your ${finger} finger back toward the headstock, to fret ${r.f}.`;
+  return `Bring your ${finger} finger closer to fret ${r.f}.`;
+}
+
+function setHint(title, text) { $('hintTitle').textContent = title; $('hintText').textContent = text; }
+
+function updatePanel() {
+  const total = CHORDS[current].f.length;
+  const ok = result ? result.filter(r => r.state === 'ok').length : 0;
+  const off = result && result.find(r => r.state !== 'ok');
+  let title, text;
+  if (!video.srcObject) { title = 'Get ready'; text = 'Start the camera to begin.'; }
+  else if (!neck && AI.session && AI.auto) { title = 'Finding your guitar'; text = 'Hold the guitar so the neck and the headstock are in view.'; }
+  else if (!neck) { title = 'Mark the neck'; text = 'Choose "Mark neck" so the circles land on your fretboard.'; }
+  else if (!hands) { title = 'Loading hand tracking'; text = 'This takes a few seconds the first time.'; }
+  else if (!result) { title = 'Place your fingers'; text = 'Put your fretting hand on the neck.'; }
+  else if (!off) { title = 'All fingers in place'; text = 'Keep your fingertips curved and strum slowly.'; }
+  else { title = ok ? 'Almost there' : 'Place your fingers'; text = advice(off); }
+  const key = [title, text, ok, total].join('|');
+  if (key === lastPanel) return; lastPanel = key;
+  setHint(title, text);
+  $('placeText').textContent = result ? `${ok} of ${total} correct` : '–';
+  $('placeBar').max = total; $('placeBar').value = ok;
+}
+
+// håll ackordet rätt i 2 sekunder -> nästa ackord i progressionen
+function holdToComplete() {
+  const allOk = result && result.every(r => r.state === 'ok');
+  if (!allOk || advancing) { okSince = null; if (!advancing) $('hold').textContent = ''; return; }
+  okSince ??= performance.now();
+  const left = 2 - (performance.now() - okSince) / 1000;
+  if (left > 0) { $('hold').textContent = `Hold it… ${left.toFixed(1)} s`; return; }
+  advancing = true; $('hold').textContent = 'Nice! Next chord';
+  setTimeout(() => { advancing = false; okSince = null; $('hold').textContent = ''; select((step + 1) % progression.length); }, 700);
+}
+
+const dot = (x,y,label,color,r=13) =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}" stroke="#fff" stroke-width="2"/>
+   <text x="${x}" y="${y+4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">${label}</text>`;
+
+function drawOverlay() {
+  let s = '';
+  if (clicks) clicks.forEach((p,i) => s += dot(frame().x + p.x*frame().w, frame().y + p.y*frame().h, i+1, '#d98b1f', 9));
+  else if (neck) {
+    const f = frame();
+    if (AI.auto && AI.smooth) for (let k = 0; k < 6; k++) {        // de sex strängarna som AI:n hittade, svagt
+      const v = .08 + .84 * k / 5, ue = fretDist(12) / F5;
+      const a = lerp(lerp(neck[0],neck[3],0), lerp(neck[1],neck[2],0), v), b = lerp(lerp(neck[0],neck[3],ue), lerp(neck[1],neck[2],ue), v);
+      s += `<line x1="${f.x+a.x*f.w}" y1="${f.y+a.y*f.h}" x2="${f.x+b.x*f.w}" y2="${f.y+b.y*f.h}" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/>`;
+    }
+    const COLOR = {ok:'#2e9e5b', wrong:'#d9534f', near:'#d9534f', missing:'#3f7fc6'};
+    CHORDS[current].f.forEach(([str,fret,finger],i) => {
+      const p = position(str,fret), st = result ? result[i].state : 'missing';
+      s += dot(p.x, p.y, finger, COLOR[st]);
+      if (st === 'ok') s += `<circle cx="${p.x}" cy="${p.y}" r="18" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
+    });
+    if (tips) tips.forEach(t => s += `<circle cx="${f.x + t.x*f.w}" cy="${f.y + t.y*f.h}" r="4" fill="#fff" stroke="#17211f" stroke-width="1.5"/>`);
+    // pratbubbla vid första cirkeln som inte är klar, som i skissen
+    const off = result && result.find(r => r.state !== 'ok');
+    if (off && hands) {
+      const p = position(off.s, off.f), text = advice(off);
+      const words = text.split(' '), lines = [''];
+      words.forEach(wd => { if ((lines[lines.length-1] + ' ' + wd).length > 40 && lines.length < 2) lines.push(wd); else lines[lines.length-1] = (lines[lines.length-1] + ' ' + wd).trim(); });
+      const w = Math.min(250, 24 + Math.max(...lines.map(l => l.length)) * 5.7), h = 30 + lines.length * 14, bx = Math.max(f.x + 4, Math.min(p.x - w/2, f.x + f.w - w - 4)), by = Math.max(f.y + 4, p.y - h - 26);
+      s += `<g pointer-events="none"><rect x="${bx}" y="${by}" width="${w}" height="${h}" rx="8" fill="#fff" opacity=".96"/>
+        <text x="${bx+12}" y="${by+18}" font-size="12" font-weight="700" fill="#3f7fc6">${result.some(r => r.state === 'ok') ? 'Almost there' : 'Place this finger'}</text>
+        ${lines.map((l,k) => `<text x="${bx+12}" y="${by+34+k*14}" font-size="10.5" fill="#4b5563">${l}</text>`).join('')}</g>`;
+    }
+  }
+  overlay.innerHTML = s;
+}
+
+function diagram(c) {
+  const X = s => 30 + s*28, Y = f => 30 + f*28;
+  let d = '';
+  for (let i=0;i<6;i++) d += `<path d="M${X(i)} 30V142" stroke="#6b7280"/><text x="${X(i)}" y="160" text-anchor="middle" font-size="10">${'EADGBe'[i]}</text>`;
+  for (let i=0;i<5;i++) d += `<path d="M30 ${Y(i)}H170" stroke="#6b7280" stroke-width="${i?1:4}"/>`;
+  c.x.forEach(s => d += `<text x="${X(s)}" y="19" text-anchor="middle">×</text>`);
+  c.o.forEach(s => d += `<circle cx="${X(s)}" cy="15" r="5" fill="none" stroke="#3f7fc6" stroke-width="2"/>`);
+  c.f.forEach(([s,f,n]) => d += dot(X(s), Y(f)-14, n, '#3f7fc6', 10));
+  return d;
+}
+
+function render() {
+  const c = CHORDS[current];
+  $('name').innerHTML = `${c.n} <small>${c.t}</small>`;
+  $('diagram').innerHTML = diagram(c);
+  $('prog').innerHTML = progression.map((id,i) =>
+    `<button data-i="${i}" class="${i===step?'on':''}">${label(CHORDS[id])}</button>`).join('');
+  drawOverlay();
+}
+
+function select(i) { clearTimeout(timer); step = i; current = progression[i]; correct = 0; stable = {}; result = null; okSince = null; lastPanel = ''; render(); }
+$('prog').onclick = e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); };
+
+let msgTimer;
+$('start').onclick = async () => {
+  clearTimeout(msgTimer);
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({video:true});
+    await video.play();
+    stage.style.aspectRatio = `${video.videoWidth}/${video.videoHeight}`;
+    $('msg').textContent = 'Camera on. Choose "Mark neck" to place the markers.';
+    $('start').hidden = true;
+    $('liveBadge').hidden = false;
+    loadHands();
+    initAI();
+    track();
+  } catch (e) {
+    $('msg').textContent = 'No camera access. Allow the camera in your browser and try again.';
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(() => $('msg').textContent = '', 3000);
+  }
+};
+
+async function track() {
+  const found = await detectNeck(video);
+  if (found === 'lost') { if (AI.auto && !clicks) { neck = null; tips = null; result = null; } }
+  else if (found && !clicks) neck = found;
+  if (!clicks) { detectHands(); result = check(); holdToComplete(); }
+  updatePanel();
+  drawOverlay();
+  requestAnimationFrame(track);
+}
+
+function setAuto(on) {
+  AI.auto = on; AI.smooth = null; AI.lostSince = null;
+  $('autoNeck').textContent = 'Auto neck: ' + (on ? 'on' : 'off'); $('autoNeck').setAttribute('aria-pressed', on);
+  if (on) { neck = null; setMsg('AI is looking for the guitar neck…'); }
+}
+$('autoNeck').onclick = () => setAuto(!AI.auto);
+$('loadAI').onclick = () => $('aiFile').click();
+$('aiFile').onchange = async e => { const f = e.target.files[0]; if (f) { setMsg('Loading AI…'); await initAI(await f.arrayBuffer()); } };
+const STEPS = ['nut, thickest string','nut, thinnest string','5th fret, thinnest string','5th fret, thickest string'];
+$('calib').onclick = () => { clearTimeout(msgTimer); clicks = []; neck = null; tips = null; result = null; $('msg').textContent = 'Click: ' + STEPS[0]; drawOverlay(); };
+overlay.onclick = e => {
+  if (!clicks) return;
+  const r = overlay.getBoundingClientRect();
+  const f = frame();
+  clicks.push({x:(e.clientX-r.left-f.x)/f.w, y:(e.clientY-r.top-f.y)/f.h});
+  if (clicks.length === 4) { neck = clicks; clicks = null; setAuto(false); $('msg').textContent = 'Neck marked. Keep the guitar still.'; }
+  else $('msg').textContent = 'Click: ' + STEPS[clicks.length];
+  drawOverlay();
+};
+// helskärm, med reserv som fyller fönstret om webbläsaren blockerar riktig helskärm
+function setMax(on) {
+  stage.classList.toggle('max', on);
+  $('full').textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+}
+$('full').onclick = async () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  if (stage.classList.contains('max')) return setMax(false);
+  try { await stage.requestFullscreen(); } catch (e) { setMax(true); }
+};
+document.onfullscreenchange = () => $('full').textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setMax(false); });
+$('toggle').onclick = () => {
+  const closed = document.querySelector('main').classList.toggle('closed');
+  $('toggle').textContent = closed ? '‹' : '›';
+  $('toggle').setAttribute('aria-expanded', !closed);
+  $('toggle').setAttribute('aria-label', closed ? 'Show chord panel' : 'Hide chord panel');
+};
+function showDraft() {
+  $('picked').textContent = draft.map(id => label(CHORDS[id])).join('  –  ') || 'Pick up to 8 chords in order.';
+  $('save').disabled = $('undo').disabled = !draft.length;
+}
+$('choices').innerHTML = CHORDS.map((c,i) => `<button class="small" data-i="${i}">${label(c)}</button>`).join('');
+$('choices').onclick = e => {
+  const b = e.target.closest('button');
+  if (b && draft.length < 8) { draft.push(+b.dataset.i); showDraft(); }
+};
+$('new').onclick = () => { draft = []; showDraft(); $('editor').showModal(); };
+$('undo').onclick = () => { draft.pop(); showDraft(); };
+$('cancel').onclick = () => $('editor').close();
+$('save').onclick = () => { progression = [...draft]; select(0); $('editor').close(); };
+function show(page) {
+  stopMetro();
+  document.querySelector('main').hidden = page !== 'practice';
+  ['menu','quiz','rhythm','overview','library'].forEach(id => $(id).hidden = page !== id);
+  const section = ['practice','quiz','rhythm'].includes(page) ? 'menu' : page;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.page === section));
+  // metronomen delas mellan rytmövningen och ackordpanelen
+  $(page === 'rhythm' ? 'rhythmSlot' : 'panelBody').append($('metroBox'));
+  $('timing').textContent = '';
+}
+document.querySelectorAll('.back').forEach(b => b.onclick = () => show('menu'));
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(b.dataset.go));
+
+let answer, right = 0, asked = 0;
+function question() {
+  let id; do id = Math.floor(Math.random() * CHORDS.length); while (id === answer);
+  answer = id;
+  const others = CHORDS.map((_,i) => i).filter(i => i !== id).sort(() => Math.random() - 0.5).slice(0,3);
+  $('quizDiagram').innerHTML = diagram(CHORDS[id]);
+  $('answers').innerHTML = [id, ...others].sort(() => Math.random() - 0.5)
+    .map(i => `<button class="small" data-i="${i}">${label(CHORDS[i])}</button>`).join('');
+  $('result').textContent = '';
+}
+$('answers').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const ok = +b.dataset.i === answer;
+  asked++; if (ok) right++;
+  $('result').textContent = ok ? 'Correct!' : `Not quite, it was ${label(CHORDS[answer])}.`;
+  $('score').textContent = `${right} of ${asked} correct`;
+  $('answers').querySelectorAll('button').forEach(x => x.disabled = true);
+};
+$('next').onclick = question;
+question();
+
+$('tap').onpointerdown = $('tap').onkeydown = e => {
+  if (e.repeat || (e.key && e.key !== ' ' && e.key !== 'Enter')) return;
+  if (!ticker) return $('timing').textContent = 'Start the metronome first.';
+  const gap = 60 / $('bpm').value;
+  let off = (audio.currentTime - nextTime) % gap;   // avstånd till närmaste slag
+  if (off > gap/2) off -= gap;
+  if (off < -gap/2) off += gap;
+  const ms = Math.round(off * 1000);
+  $('timing').textContent = Math.abs(ms) <= 80 ? 'On the beat!' : `${Math.abs(ms)} ms ${ms < 0 ? 'early' : 'late'}`;
+};
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.page));
+$('bars').innerHTML = [['Thu',20],['Fri',0],['Sat',15],['Sun',25],['Mon',10],['Tue',30],['Wed',18]]
+  .map(([d,m]) => `<div>${m}<i style="height:${m*4}px"></i>${d}</div>`).join('');
+$('skills').innerHTML = [['C',92],['Am',85],['G',78],['Fmaj7',54]]
+  .map(([c,v]) => `<div class="skill"><b>${c}</b><progress max="100" value="${v}"></progress>${v}%</div>`).join('');
+$('practiceWeak').onclick = () => { progression = [3]; select(0); show('practice'); };
+const ROOTS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const TYPES = {major:'', minor:'m', '7':'7', maj7:'maj7', m7:'m7', sus2:'sus2', sus4:'sus4', dim:'dim', aug:'aug'};
+const options = (all, list) => `<option value="">${all}</option>` + list.map(v => `<option>${v}</option>`).join('');
+$('root').innerHTML = options('All root notes', ROOTS);
+$('type').innerHTML = options('All chord types', Object.keys(TYPES));
+function showTiles() {
+  const roots = $('root').value ? [$('root').value] : ROOTS;
+  const types = $('type').value ? [$('type').value] : Object.keys(TYPES);
+  $('tiles').innerHTML = roots.flatMap(r => types.map(t => {
+    const name = r + TYPES[t];
+    return `<div class="tile"><strong>${name}</strong><div class="img">Image coming soon</div>
+      <button class="small" data-name="${name}">Enlarge</button></div>`;
+  })).join('');
+}
+$('root').onchange = $('type').onchange = showTiles;
+$('tiles').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  $('bigName').textContent = b.dataset.name;
+  $('bigImg').innerHTML = b.parentElement.querySelector('.img').innerHTML;
+  $('big').showModal();
+};
+$('bigClose').onclick = () => $('big').close();
+showTiles();
+let audio, ticker, nextTime, beat;
+const lights = document.querySelectorAll('#beats i');
+const light = n => lights.forEach((l,i) => l.classList.toggle('on', i === n));
+// schemalägger klicken i förväg så att takten håller sig jämn
+function schedule() {
+  while (nextTime < audio.currentTime + 0.1) {
+    const osc = audio.createOscillator(), gain = audio.createGain(), n = beat % 4;
+    osc.frequency.value = n ? 900 : 1400;   // första slaget i takten är ljusare
+    gain.gain.setValueAtTime(0.3, nextTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, nextTime + 0.05);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(nextTime); osc.stop(nextTime + 0.05);
+    setTimeout(() => {
+      if (!ticker) return;
+      light(n);
+      $('pulse').className = n ? 'on' : 'first';
+      setTimeout(() => $('pulse').className = '', 100);   // kort blink
+    }, (nextTime - audio.currentTime) * 1000);
+    nextTime += 60 / $('bpm').value;
+    beat++;
+  }
+}
+function stopMetro() { clearInterval(ticker); ticker = null; light(-1); $('pulse').hidden = true; $('metro').textContent = 'Start'; }
+$('metro').onclick = () => {
+  if (ticker) return stopMetro();
+  audio ||= new AudioContext();
+  audio.resume();
+  beat = 0; nextTime = audio.currentTime + 0.05;
+  ticker = setInterval(schedule, 25);
+  $('metro').textContent = 'Stop';
+  $('pulse').hidden = false;
+};
+$('bpm').oninput = () => $('bpmText').textContent = $('bpm').value;
+new ResizeObserver(drawOverlay).observe(stage);
+render();
+</script>
+</body>
+</html>
