@@ -237,8 +237,8 @@ kbd{font:inherit;font-size:11px;background:#f4f5f7;border:1px solid var(--line);
   <div class="card"><strong>Weekly goal: 150 minutes</strong><progress max="150" value="118"></progress><span class="muted">32 minutes to go</span></div>
   <div class="card"><strong>Minutes practiced per day</strong><div class="bars" id="bars"></div></div>
   <div class="card"><strong>How often you get each chord right</strong><div id="skills"></div>
-    <p class="muted" style="margin:14px 0">Fmaj7 needs the most work.</p>
-    <button class="small" id="practiceWeak">Practice Fmaj7</button></div>
+    <p class="muted" style="margin:14px 0">E needs the most work.</p>
+    <button class="small" id="practiceWeak">Practice E</button></div>
 </div>
 <dialog id="editor" aria-label="New chord progression">
   <strong>New chord progression</strong>
@@ -265,7 +265,6 @@ const CHORDS = [
   {n:'C',  t:'major', f:[[4,1,1],[2,2,2],[1,3,3]], x:[0],   o:[3,5]},
   {n:'G',  t:'major', f:[[1,2,1],[0,3,2],[5,3,3]], x:[],    o:[2,3,4]},
   {n:'A',  t:'minor', f:[[4,1,1],[2,2,2],[3,2,3]], x:[0],   o:[1,5]},
-  {n:'F',  t:'maj7',  f:[[4,1,1],[3,2,2],[2,3,3]], x:[0,1], o:[5]},
   {n:'D',  t:'major', f:[[3,2,1],[5,2,2],[4,3,3]], x:[0,1], o:[2]},
   {n:'D',  t:'minor', f:[[5,1,1],[3,2,2],[4,3,3]], x:[0,1], o:[2]},
   {n:'E',  t:'major', f:[[3,1,1],[1,2,2],[2,2,3]], x:[],    o:[0,4,5]},
@@ -273,7 +272,7 @@ const CHORDS = [
   {n:'A',  t:'major', f:[[2,2,1],[3,2,2],[4,2,3]], x:[0],   o:[1,5]}
 ];
 const label = c => c.n + (c.t==='minor' ? 'm' : c.t==='maj7' ? 'maj7' : '');
-let progression = [0,1,2,3], step = 0, draft = [], round = 1;
+let progression = [0,1,2,5], step = 0, draft = [], round = 1;
 const $ = id => document.getElementById(id);
 const video = $('video'), overlay = $('overlay'), stage = $('stage');
 let current = 0, correct = 0, neck = null, clicks = null, timer = null;
@@ -899,6 +898,7 @@ const dot = (x,y,label,color,r=13) =>
   `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}" stroke="#fff" stroke-width="2"/>
    <text x="${x}" y="${y+4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">${label}</text>`;
 
+let circleShift = [];
 function drawOverlay() {
   let s = '';
   if (clicks) clicks.forEach((p,i) => s += dot(frame().x + p.x*frame().w, frame().y + p.y*frame().h, i+1, '#d98b1f', 9));
@@ -914,37 +914,28 @@ function drawOverlay() {
       s += `<line x1="${f.x+a.x*f.w}" y1="${f.y+a.y*f.h}" x2="${f.x+b.x*f.w}" y2="${f.y+b.y*f.h}" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/>`;
     }
     const COLOR = {ok:'#2e9e5b', wrong:'#d9534f', near:'#d9534f', missing:'#3f7fc6'};
-    // Cirklar som skulle överlappa (t.ex. Am: två fingrar på samma band, grannsträngar) ritas som små
-    // exakta prickar, med numret i en bricka strax ovanför halsen och en tunn linje ner till pricken.
-    const fs = CHORDS[current].f, P = fs.map(([str, fret]) => position(str, fret)), R = 13;
-    const crowded = P.map((p, i) => P.some((q, j) => j !== i && Math.hypot(p.x - q.x, p.y - q.y) < 2 * R + 2));
-    const unit = (a, b) => { const l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return {x: (b.x - a.x) / l, y: (b.y - a.y) / l}; };
-    const groups = {};                                   // trånga cirklar på samma band hör ihop
-    fs.forEach(([str, fret], i) => { if (crowded[i]) (groups[fret] ??= []).push(i); });
-    const badge = {};
-    Object.entries(groups).forEach(([fret, ids]) => {
-      ids.sort((a, b) => fs[a][2] - fs[b][2]);                       // brickorna i fingerordning, vänster till höger
-      const up = unit(position(5, +fret), position(0, +fret));      // mot tjockaste strängen = uppåt i bilden
-      let along = unit(position(0, +fret - .5), position(0, +fret + .5));
-      if (along.x < 0) along = {x: -along.x, y: -along.y};
-      const top = position(-0.8, +fret);                               // strax ovanför översta strängen
-      ids.forEach((i, k) => {
-        const spread = (k - (ids.length - 1) / 2) * (2 * R + 6);
-        badge[i] = {x: top.x + up.x * (R + 10) + along.x * spread, y: top.y + up.y * (R + 10) + along.y * spread};
-      });
+    // Fingrar på samma band och grannsträngar (Am, A, E) skulle överlappa. Då görs cirklarna lite mindre och
+    // sprids snett inom bandets ruta, som fingrarna sitter i verkligheten: lägsta fingret längst bak, nästa lite närmare bandet.
+    const fs = CHORDS[current].f;
+    const spacePx = fret => { const a = position(2.5, fret + .35), b = position(2.5, fret - .65); return Math.hypot(a.x - b.x, a.y - b.y); };
+    const shift = fs.map(() => 0), crowdR = fs.map(() => 0); circleShift = shift;
+    const byFret = {};
+    fs.forEach(([str, fret], i) => (byFret[fret] ??= []).push(i));
+    Object.values(byFret).forEach(ids => {
+      if (ids.length < 2) return;
+      const strs = ids.map(i => fs[i][0]).sort((a, b) => a - b);
+      if (!strs.some((v, k) => k && v - strs[k - 1] <= 1)) return;            // bara när de ligger på grannsträngar
+      ids.sort((a, b) => fs[a][2] - fs[b][2]);                                  // fingerordning
+      const step = ids.length > 2 ? .36 : .44, base = ids.length > 2 ? -.08 : 0;  // i bandrutor; hela gruppen ryms i rutan
+      ids.forEach((i, k) => shift[i] = base + (k - (ids.length - 1) / 2) * step);
+      ids.forEach(i => crowdR[i] = Math.max(7, Math.min(12, step * spacePx(fs[i][1]) / 2.15)));  // lagom stora för att inte överlappa
     });
     fs.forEach(([str, fret, finger], i) => {
-      const p = P[i], st = result ? result[i].state : 'missing', col = COLOR[st];
-      if (badge[i]) {
-        const b = badge[i];
-        s += `<line x1="${p.x}" y1="${p.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="2"/>`;
-        s += `<circle cx="${p.x}" cy="${p.y}" r="4.5" fill="${col}" stroke="#fff" stroke-width="1.5"/>`;
-        s += dot(b.x, b.y, finger, col, 11);
-        if (st === 'ok') s += `<circle cx="${b.x}" cy="${b.y}" r="15" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
-      } else {
-        s += dot(p.x, p.y, finger, col);
-        if (st === 'ok') s += `<circle cx="${p.x}" cy="${p.y}" r="18" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
-      }
+      const p = position(str, fret + shift[i]), st = result ? result[i].state : 'missing', col = COLOR[st];
+      const r = crowdR[i] || 13;
+      s += `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${col}" stroke="#fff" stroke-width="2"/>
+            <text x="${p.x}" y="${p.y + r * .33}" text-anchor="middle" fill="#fff" font-size="${Math.round(r * .95)}" font-weight="700">${finger}</text>`;
+      if (st === 'ok') s += `<circle cx="${p.x}" cy="${p.y}" r="${r + 5}" fill="none" stroke="#2e9e5b" stroke-width="2" opacity=".6"/>`;
     });
     if (done) { overlay.innerHTML = s; return; }
     if (!tips) allTips.forEach(t => s += `<circle cx="${f.x + t.x*f.w}" cy="${f.y + t.y*f.h}" r="4" fill="#9ca3af" stroke="#17211f" stroke-width="1.5"/>`);
@@ -953,7 +944,7 @@ function drawOverlay() {
     const off = result && result.find(r => r.state !== 'ok');
     if (off && hands) {
       // bubblan läggs ovanför halsen (inte över fingrarna), med en tunn linje ner till cirkeln
-      const p = position(off.s, off.f), text = advice(off);
+      const p = position(off.s, off.f + (circleShift[result.indexOf(off)] || 0)), text = advice(off);
       const W = neckWarp(), u = warpD(fretDist(off.f - 0.35), W) / warpD(fretDist(5), W);
       const e = lerp(neck[0], neck[3], u), edgeY = f.y + e.y * f.h;          // halsens överkant vid det bandet
       const words = text.split(' '), lines = [''];
@@ -1111,9 +1102,9 @@ $('helpClose').onclick = () => $('help').close();
 
 $('bars').innerHTML = [['Thu',20],['Fri',0],['Sat',15],['Sun',25],['Mon',10],['Tue',30],['Wed',18]]
   .map(([d,m]) => `<div>${m}<i style="height:${m*4}px"></i>${d}</div>`).join('');
-$('skills').innerHTML = [['C',92],['Am',85],['G',78],['Fmaj7',54]]
+$('skills').innerHTML = [['C',92],['Am',85],['G',78],['E',54]]
   .map(([c,v]) => `<div class="skill"><b>${c}</b><progress max="100" value="${v}"></progress>${v}%</div>`).join('');
-$('practiceWeak').onclick = () => { progression = [3]; round = 1; select(0); show('practice'); };
+$('practiceWeak').onclick = () => { progression = [5]; round = 1; select(0); show('practice'); };
 const ROOTS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const TYPES = {major:'', minor:'m', '7':'7', maj7:'maj7', m7:'m7', sus2:'sus2', sus4:'sus4', dim:'dim', aug:'aug'};
 const options = (all, list) => `<option value="">${all}</option>` + list.map(v => `<option>${v}</option>`).join('');
